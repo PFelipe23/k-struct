@@ -117,6 +117,10 @@ export interface Displacement {
   ry: number;
   rz: number;
 }
+export type MemberShape = Record<
+  string,
+  (Pick<Displacement, "ux" | "uy" | "uz"> & { t: number })[]
+>;
 export interface Reaction {
   nodeId: string;
   fx: number;
@@ -743,6 +747,82 @@ function numberList(line: string) {
   return result;
 }
 
+export function readNodalOutput(rawOutput: string) {
+  const nodeOutput = new Map<number, Map<number, number>>();
+  for (const match of rawOutput.matchAll(
+    /^(?:RigidArm|GeneralSlave|Slave)?Node[ \t]+(\d+)[ \t]+\([ \t]*\d+\):[^\S\r\n]*\r?\n((?:[ \t]+dof[ \t][^\r\n]*(?:\r?\n|$))*)/gm,
+  )) {
+    const values = new Map<number, number>();
+    const node = Number(match[1]);
+    if (nodeOutput.has(node))
+      throw new Error(`Deslocamento duplicado no nó ${node}.`);
+    for (const v of match[2].matchAll(/dof\s+(\d+)\s+d\s+(\S+)/g)) {
+      const dof = Number(v[1]);
+      if (values.has(dof))
+        throw new Error(`Deslocamento duplicado no nó ${node}, GL ${dof}.`);
+      values.set(dof, numberList(v[2])[0]);
+    }
+    nodeOutput.set(node, values);
+  }
+  return nodeOutput;
+}
+
+export function readGlobalDisplacements(
+  input: AnalysisInput,
+  nodeOutput: ReadonlyMap<number, ReadonlyMap<number, number>>,
+) {
+  const spatial = input.project.mode === "spatial";
+  const dofs = spatial ? spatialDofs : planarDofs;
+  const frames = new Map(
+    input.project.nodes.flatMap((node) =>
+      node.supportFrame
+        ? [[node.id, supportBasis(node.supportFrame)] as const]
+        : [],
+    ),
+  );
+  const d = new Map<number, Displacement>();
+  for (const [number, values] of nodeOutput) {
+    if (!dofs.every(([, k]) => values.has(k))) continue;
+    const basis =
+      input.nodes[number - 1]?.connection?.basis ??
+      frames.get(input.nodes[number - 1]?.objectId ?? "");
+    let u = {
+      x: values.get(1)!,
+      y: spatial ? values.get(2)! : 0,
+      z: values.get(3)!,
+    };
+    let r = {
+      x: spatial ? values.get(4)! : 0,
+      y: values.get(5)!,
+      z: spatial ? values.get(6)! : 0,
+    };
+    if (basis) {
+      u = supportToGlobal(u, basis);
+      r = supportToGlobal(r, basis);
+    }
+    d.set(number, { ux: u.x, uy: u.y, uz: u.z, rx: r.x, ry: r.y, rz: r.z });
+  }
+  for (const n of input.nodes)
+    if (!d.has(n.number))
+      throw new Error(`Deslocamentos ausentes no nó de análise ${n.number}.`);
+  return d;
+}
+
+export function readBeamEndForces(rawOutput: string, spatial: boolean) {
+  const forces = new Map<number, number[]>();
+  for (const m of rawOutput.matchAll(
+    /beam element\s+(\d+)\s+\(\s*\d+\)\s*:\r?\n[^\n]*local displacements[^\n]*\n[ \t]*local end forces[ \t]+([^\n]+)/g,
+  )) {
+    const f = numberList(m[2]);
+    if (f.length !== (spatial ? 12 : 6)) continue;
+    const number = Number(m[1]);
+    if (forces.has(number))
+      throw new Error(`Esforços duplicados no elemento de análise ${number}.`);
+    forces.set(number, f);
+  }
+  return forces;
+}
+
 export function parseOofemOutput(
   rawOutput: string,
   input: AnalysisInput,
@@ -754,6 +834,22 @@ export function parseOofemOutput(
     throw new Error(
       "Saída incompleta ou incompatível. Esperado um único passo estático concluído.",
     );
+  return parseStaticStep(rawOutput, input);
+}
+
+export function parseStabilityReference(
+  referenceOutput: string,
+  input: AnalysisInput,
+) {
+  if (!/^Linear solution\r?$/m.test(referenceOutput))
+    throw new Error("O OOFEM não imprimiu o estado estático da flambagem.");
+  return parseStaticStep(referenceOutput, input);
+}
+
+function parseStaticStep(
+  rawOutput: string,
+  input: AnalysisInput,
+): AnalysisResult {
   if (/\b(?:nan|inf(?:inity)?)\b/i.test(rawOutput)) {
     const ids = input.project.members
       .filter((m) =>
@@ -769,22 +865,7 @@ export function parseOofemOutput(
           : ""),
     );
   }
-  const nodeOutput = new Map<number, Map<number, number>>();
-  for (const match of rawOutput.matchAll(
-    /^(?:RigidArm|GeneralSlave|Slave)?Node\s+(\d+)\s+\(\s*\d+\):([\s\S]*?)(?=\n(?:RigidArm|GeneralSlave|Slave)?Node|\n\s*Element output)/gm,
-  )) {
-    const values = new Map<number, number>();
-    const node = Number(match[1]);
-    if (nodeOutput.has(node))
-      throw new Error(`Deslocamento duplicado no nó ${node}.`);
-    for (const v of match[2].matchAll(/dof\s+(\d+)\s+d\s+(\S+)/g)) {
-      const dof = Number(v[1]);
-      if (values.has(dof))
-        throw new Error(`Deslocamento duplicado no nó ${node}, GL ${dof}.`);
-      values.set(dof, numberList(v[2])[0]);
-    }
-    nodeOutput.set(node, values);
-  }
+  const nodeOutput = readNodalOutput(rawOutput);
   const reactionMap = new Map<string, number>();
   for (const m of rawOutput.matchAll(
     /Node\s+(\d+)\s+iDof\s+(\d+)\s+reaction\s+(\S+)/g,
@@ -830,30 +911,7 @@ export function parseOofemOutput(
         : [],
     ),
   );
-  const d = new Map<number, Displacement>();
-  for (const [number, values] of nodeOutput) {
-    if (!dofs.every(([, k]) => values.has(k))) continue;
-    const basis =
-      input.nodes[number - 1]?.connection?.basis ?? frames.get(number);
-    let u = {
-      x: values.get(1)!,
-      y: spatial ? values.get(2)! : 0,
-      z: values.get(3)!,
-    };
-    let r = {
-      x: spatial ? values.get(4)! : 0,
-      y: values.get(5)!,
-      z: spatial ? values.get(6)! : 0,
-    };
-    if (basis) {
-      u = supportToGlobal(u, basis);
-      r = supportToGlobal(r, basis);
-    }
-    d.set(number, { ux: u.x, uy: u.y, uz: u.z, rx: r.x, ry: r.y, rz: r.z });
-  }
-  for (const n of input.nodes)
-    if (!d.has(n.number))
-      throw new Error(`Deslocamentos ausentes no nó de análise ${n.number}.`);
+  const d = readGlobalDisplacements(input, nodeOutput);
   for (const n of input.nodes) {
     if (!n.diaphragm) continue;
     const ref = input.nodes[n.diaphragm - 1],
@@ -925,13 +983,7 @@ export function parseOofemOutput(
       );
     }
   }
-  const forces = new Map<number, number[]>();
-  for (const m of rawOutput.matchAll(
-    /beam element\s+(\d+)\s+\(\s*\d+\)\s*:\r?\n[^\n]*local displacements[^\n]*\n[ \t]*local end forces[ \t]+([^\n]+)/g,
-  )) {
-    const f = numberList(m[2]);
-    if (f.length === (spatial ? 12 : 6)) forces.set(Number(m[1]), f);
-  }
+  const forces = readBeamEndForces(rawOutput, spatial);
   const members: Record<string, Station[]> = {};
   const floorNodes = new Set(input.floor?.traces.map((trace) => trace.beam));
   const hasJump = (id: number) => {

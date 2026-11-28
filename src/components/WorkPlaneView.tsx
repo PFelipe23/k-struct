@@ -45,7 +45,7 @@ import type { Project, SelectedObject, Selection } from "../domain/model";
 import type { MemberForceComponent } from "../solver/combinations";
 import type { MemberEnvelopeResult } from "../solver/envelopes";
 import type { SectionCursor, MemberDiagram } from "../solver/memberDiagram";
-import type { StructuralResult } from "../solver/oofem";
+import type { MemberShape, StructuralResult } from "../solver/oofem";
 import { pickGuideSpan } from "../domain/guideSpan";
 import { memberAxis, memberOnPlane } from "../domain/memberOffsets";
 import { actionVector, pointFraction } from "../domain/memberPointLoads";
@@ -100,6 +100,7 @@ interface Props {
   onPickLoad?: (id: string, point: Point3) => void;
   onSpan: (from: Point3, to: Point3) => void;
   result: StructuralResult | null;
+  bucklingShape?: MemberShape;
   envelope: MemberEnvelopeResult | null;
   sectionPlot: {
     memberId: string;
@@ -150,6 +151,7 @@ export default function WorkPlaneView({
   onSpan,
   onPickLoad,
   result,
+  bucklingShape,
   envelope: envelopeResult,
   sectionPlot,
   onSection,
@@ -196,6 +198,7 @@ export default function WorkPlaneView({
     if (quick) setCursor(null);
   }, [quick, plane.kind, plane.offset, project.id]);
   const { labels } = layers;
+  const showLoads = layers.loads && !bucklingShape;
   const mesh = useMemo(
     () => (layers.mesh ? beamMeshLayout(project) : null),
     [layers.mesh, project],
@@ -214,7 +217,7 @@ export default function WorkPlaneView({
   const hasMemberSelection = selection.some((item) => item.kind === "member");
   const patterns = project.loadPatterns.find((p) => p.id === patternId)!;
   const wind =
-    layers.loads && display === "model"
+    showLoads && display === "model"
       ? patternWind(nodeMap, project.mode, patterns)
       : [];
   const nodalActions = [...patterns.nodal, ...wind.flatMap((w) => w.loads)];
@@ -465,13 +468,12 @@ export default function WorkPlaneView({
     setRelativeInvalid({ u: false, v: false });
   };
 
-  const allStations = result ? Object.values(result.members).flat() : [];
   const dofU = `u${axisU}` as const,
     dofV = `u${axisV}` as const;
-  const maxU = Math.max(
-    1e-12,
-    ...allStations.map((s) => Math.hypot(s[dofU], s[dofV])),
-  );
+  let maxU = 1e-12;
+  for (const stations of Object.values(bucklingShape ?? result?.members ?? {}))
+    for (const station of stations)
+      maxU = Math.max(maxU, Math.hypot(station[dofU], station[dofV]));
   const deformationScale = 60 / (maxU * camera.scale);
   const component =
     display === "model" || display === "deformed" ? null : display;
@@ -799,7 +801,7 @@ export default function WorkPlaneView({
             strokeDasharray="8 3"
           />
         )}
-        {layers.loads &&
+        {showLoads &&
           plane.kind === "XY" &&
           project.loadPanels?.map((panel) => {
             const data = distributeLoadPanel(project, panel);
@@ -854,7 +856,7 @@ export default function WorkPlaneView({
           }
           if (trace.length < 2) return null;
           const action =
-            layers.loads &&
+            showLoads &&
             patterns.panelActions?.find((a) => a.panelId === panel.id);
           let distributionView;
           if (action && (action.distribution || action.pressure)) {
@@ -973,7 +975,7 @@ export default function WorkPlaneView({
               (slabMap?.result.slabId === slab.id ? slabMap : null)
             }
             pressure={
-              layers.loads
+              showLoads
                 ? patterns.pressure.find((a) => a.slabId === slab.id)
                 : undefined
             }
@@ -994,7 +996,7 @@ export default function WorkPlaneView({
           const line = memberAxis(m, a, b);
           const thermal =
             display === "model" &&
-            layers.loads &&
+            showLoads &&
             patterns.thermal?.find((f) => f.memberId === m.id);
           const u = line.faceI[axisU],
             v = line.faceI[axisV],
@@ -1085,19 +1087,22 @@ export default function WorkPlaneView({
             });
           };
           let diagram: string | undefined;
-          if (stations && display !== "model" && length >= tolerance) {
-            diagram =
-              inspected && component
-                ? inspected.points
-                    .map((p) => forcePoint(p.t, p.max).join(","))
-                    .join(" ")
-                : stations
-                    .map((s) => {
-                      if (display === "deformed")
-                        return `${sx(u + du * s.t + s[dofU] * deformationScale)},${sy(v + dv * s.t + s[dofV] * deformationScale)}`;
-                      return forcePoint(s.t, s[display]).join(",");
-                    })
-                    .join(" ");
+          const shape = bucklingShape?.[m.id] ?? stations;
+          if (length >= tolerance && display === "deformed" && shape) {
+            diagram = shape
+              .map(
+                (s) =>
+                  `${sx(u + du * s.t + s[dofU] * deformationScale)},${sy(v + dv * s.t + s[dofV] * deformationScale)}`,
+              )
+              .join(" ");
+          } else if (length >= tolerance && component && stations) {
+            diagram = (
+              inspected
+                ? inspected.points.map((p) => forcePoint(p.t, p.max))
+                : stations.map((s) => forcePoint(s.t, s[component]))
+            )
+              .map((p) => p.join(","))
+              .join(" ");
           }
           return (
             <g key={m.id}>
@@ -1236,7 +1241,7 @@ export default function WorkPlaneView({
                   marker={markerId}
                 />
               )}
-              {layers.loads &&
+              {showLoads &&
                 displayedPatterns.flatMap((pattern) =>
                   (pattern.distributed ?? [])
                     .filter((load) => load.memberId === m.id)
@@ -1259,7 +1264,7 @@ export default function WorkPlaneView({
                       />
                     )),
                 )}
-              {layers.loads &&
+              {showLoads &&
                 display === "model" &&
                 (patterns.points ?? [])
                   .filter((l) => l.memberId === m.id)
@@ -1335,48 +1340,51 @@ export default function WorkPlaneView({
                   {m.name}
                 </text>
               )}
-              {layers.loads &&
-                display === "model" &&
-                components.some(Boolean) && (
-                  <g className="load-shape">
-                    {norm > 0 &&
-                      Array.from({ length: 9 }, (_, i) =>
-                        arrow(
-                          sx(
-                            line.start[axisU] +
-                              ((line.end[axisU] - line.start[axisU]) * i) / 8,
-                          ),
-                          sy(
-                            line.start[axisV] +
-                              ((line.end[axisV] - line.start[axisV]) * i) / 8,
-                          ),
-                          (qu / norm) * 34,
-                          (-qv / norm) * 34,
-                          String(i),
+              {showLoads && display === "model" && components.some(Boolean) && (
+                <g className="load-shape">
+                  {norm > 0 &&
+                    Array.from({ length: 9 }, (_, i) =>
+                      arrow(
+                        sx(
+                          line.start[axisU] +
+                            ((line.end[axisU] - line.start[axisU]) * i) / 8,
                         ),
-                      )}
-                    <text
-                      x={sx(u + du / 2)}
-                      y={sy(v + dv / 2) - (qv <= 0 ? 45 : -55)}
-                      textAnchor="middle"
-                    >
-                      {components
-                        .flatMap((q, i) =>
-                          q
-                            ? [
-                                `q${coordinates[i].toUpperCase()} ${formatQuantity(q, "distributedLoad", units)}`,
-                              ]
-                            : [],
-                        )
-                        .join(" · ")}{" "}
-                      {units.distributedLoad}
-                    </text>
-                  </g>
-                )}
+                        sy(
+                          line.start[axisV] +
+                            ((line.end[axisV] - line.start[axisV]) * i) / 8,
+                        ),
+                        (qu / norm) * 34,
+                        (-qv / norm) * 34,
+                        String(i),
+                      ),
+                    )}
+                  <text
+                    x={sx(u + du / 2)}
+                    y={sy(v + dv / 2) - (qv <= 0 ? 45 : -55)}
+                    textAnchor="middle"
+                  >
+                    {components
+                      .flatMap((q, i) =>
+                        q
+                          ? [
+                              `q${coordinates[i].toUpperCase()} ${formatQuantity(q, "distributedLoad", units)}`,
+                            ]
+                          : [],
+                      )
+                      .join(" · ")}{" "}
+                    {units.distributedLoad}
+                  </text>
+                </g>
+              )}
               {diagram &&
                 (display === "deformed" ? (
                   <polyline
                     points={diagram}
+                    aria-label={
+                      bucklingShape
+                        ? `Forma de flambagem de ${m.name}`
+                        : undefined
+                    }
                     fill="none"
                     stroke="var(--geometry-deformed)"
                     strokeWidth="2"
@@ -1674,27 +1682,25 @@ export default function WorkPlaneView({
                   {n.name}
                 </text>
               )}
-              {layers.loads &&
-                display === "model" &&
-                (norm > 0 || fn !== 0) && (
-                  <g className="load-shape">
-                    {norm > 0 &&
-                      arrow(x, y, (fu / norm) * 50, (-fv / norm) * 50, "nodal")}
-                    <text x={x + 12} y={y - (norm > 0 ? 52 : 28)}>
-                      {coordinates
-                        .flatMap((k) =>
-                          force(k)
-                            ? [
-                                `F${k.toUpperCase()} ${formatQuantity(force(k), "force", units)}`,
-                              ]
-                            : [],
-                        )
-                        .join(" · ")}{" "}
-                      {units.force}
-                    </text>
-                  </g>
-                )}
-              {layers.loads && display === "model" && moments.length > 0 && (
+              {showLoads && display === "model" && (norm > 0 || fn !== 0) && (
+                <g className="load-shape">
+                  {norm > 0 &&
+                    arrow(x, y, (fu / norm) * 50, (-fv / norm) * 50, "nodal")}
+                  <text x={x + 12} y={y - (norm > 0 ? 52 : 28)}>
+                    {coordinates
+                      .flatMap((k) =>
+                        force(k)
+                          ? [
+                              `F${k.toUpperCase()} ${formatQuantity(force(k), "force", units)}`,
+                            ]
+                          : [],
+                      )
+                      .join(" · ")}{" "}
+                    {units.force}
+                  </text>
+                </g>
+              )}
+              {showLoads && display === "model" && moments.length > 0 && (
                 <text x={x + 16} y={y + 35} className="moment-label">
                   {moments.join(" · ")} {units.moment}
                 </text>
@@ -1953,7 +1959,9 @@ export default function WorkPlaneView({
             : cursor && !quick
               ? `${axisU.toUpperCase()} ${fromSI(cursor.u, "length", units).toFixed(2)} · ${axisV.toUpperCase()} ${fromSI(cursor.v, "length", units).toFixed(2)} ${units.length}`
               : display === "deformed"
-                ? `Deformada ×${deformationScale.toFixed(1)}`
+                ? bucklingShape
+                  ? "Forma de flambagem · amplitude gráfica"
+                  : `Deformada ×${deformationScale.toFixed(1)}`
                 : `${axisV.toUpperCase()} ↑  ${axisU.toUpperCase()} →`}
         </span>
       </div>

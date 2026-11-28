@@ -2908,3 +2908,51 @@ button.primary {
 .cut-preview .cut-trace { stroke-width: 4; }
 .cut-preview text { fill: currentColor; font-size: 12px; }
 @media(max-width: 650px) { .section-cuts-dialog .cut-layout { grid-template-columns: 1fr; } }
+
+.buckling-dialog {
+  width: min(990px, calc(100vw - 24px));
+  color: var(--text);
+}
+
+.buckling-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 12px;
+  padding: 0;
+  border: 0;
+}
+
+.buckling-controls label {
+  display: grid;
+  gap: 4px;
+}
+
+.buckling-table {
+  overflow: auto;
+  max-height: 18rem;
+  margin-block: 10px;
+}
+
+.buckling-table table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.buckling-table th,
+.buckling-table td {
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+}
+
+.buckling-table th {
+  background: var(--surface-results);
+}
+
+.buckling-caption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}

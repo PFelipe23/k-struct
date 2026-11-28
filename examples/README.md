@@ -31,3 +31,7 @@ Abra o modelo e clique em **Analisar**. Em **Resultados dos painéis espaciais**
 ## Pórtico com painel de carga
 
 Abra o exemplo e clique em **PC1 · Painel de carga**. O painel mede 6 × 4 m e aplica −5 kN/m² em Z. Em **Duas direções**, V1 e V3 recebem −40 kN cada, e V2 e V4 recebem −20 kN cada. Expanda **Cargas lineares por trecho** para consultar os valores ao longo das vigas. Em **Uma direção · vão AD**, V1 e V3 passam a receber −60 kN cada. Aplique e clique em **Analisar** para conferir os +30 kN em cada um dos quatro apoios. [Projeto](portico-painel-de-carga.kstruct.json) · [Referência analítica](../docs/VALIDATION.md#ks-47--distribuição-de-cargas-de-painel-às-vigas)
+
+## Flambagem da coluna de Euler
+
+Abra a [coluna biarticulada](coluna-euler.kstruct.json) no KStruct desktop. Em **Análise → Flambagem**, escolha **Referência de Euler** e calcule três modos. O primeiro fator fica próximo de 17,546 para a compressão de 100 kN. Clique em **Ver modo 1** para sobrepor o meio-seno à geometria original. Compare malhas de 2, 8 e 16 elementos para acompanhar a convergência em direção a 1.754,60 kN. [Benchmark e hipóteses](../docs/VALIDATION.md#ks-62--flambagem-linear)

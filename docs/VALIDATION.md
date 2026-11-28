@@ -799,3 +799,21 @@ OOFEM 3.0, revisão `214b161`. Os ensaios em `tests/section-cuts.test.ts` usam a
 A consulta bloqueia o total em coincidências físicas, em decomposições indeterminadas ou com parcela elementar ausente. Os testes cobrem a reabertura do corte salvo, reavaliação da geometria, tolerância em arestas internas, ponto tangente e corte vazio. O teste de interface usa uma saída de viga capturada do OOFEM.
 
 A recuperação de cortante por equilíbrio do tensor fletor também pode ser consultada no [código do DKT do OOFEM 3.0](https://github.com/oofem/oofem/blob/214b161ed3acb471f2d0104b004c37fd73bafaa2/src/sm/Elements/Plates/dkt.C).
+
+## KS-62 — Flambagem linear
+
+O OOFEM 3.0 fixado no commit `214b161ed3acb471f2d0104b004c37fd73bafaa2` executou dois ensaios do repositório original antes da integração. `Buckling01.in` reproduz uma coluna com imperfeição por uma trajetória de equilíbrio e chegou a 17,3593 kN no passo 50, próximo de 17,656 kN da referência daquele arquivo. `linstab_beam2d.in` usa `LinearStability` e retornou o primeiro fator 4.894,18251 para o balanço. O caso de flambagem do KStruct usa essa segunda rota, que calcula diretamente os fatores e as formas normalizadas. [Trajetória com imperfeição](https://github.com/oofem/oofem/blob/214b161ed3acb471f2d0104b004c37fd73bafaa2/tests/sm/Buckling01.in) · [Autovalores de referência](https://github.com/oofem/oofem/blob/214b161ed3acb471f2d0104b004c37fd73bafaa2/tests/sm/linstab_beam2d.in)
+
+O [exemplo de Euler](../examples/coluna-euler.kstruct.json) é uma coluna de 3 m no plano XZ. A base tem UX e UZ travados e o topo tem UX travado. RY é livre em ambas as pontas. A seção tem Iy = 8 × 10⁻⁶ m⁴ e E = 200 GPa. A referência aplica FZ = −100 kN no topo. O primeiro valor analítico é `Pcr = π²EI/L² = 1.754,59634 kN`, equivalente a λ = 17,54596338. A forma analítica até o sinal é `sin(πx/L)`.
+
+| Elementos na coluna | Fator OOFEM | Carga crítica (kN) | Erro relativo |
+| ---: | ---: | ---: | ---: |
+| 2 | 17,6779499 | 1.767,79499 | 0,7522% |
+| 8 | 17,5465383 | 1.754,65383 | 0,00328% |
+| 16 | 17,5459995 | 1.754,59995 | 0,00021% |
+
+Os testes exigem erro relativo inferior a 3 × 10⁻⁶ na última malha e comparam a forma até a inversão de sinal. O erro absoluto amostrado da forma normalizada fica abaixo de 0,015 com dois elementos e de 0,001 nas malhas de oito e 16 elementos. Com oito elementos e −200 kN, o fator passa a 8,77326915 e o produto retorna a mesma carga crítica. Com +100 kN de tração, o primeiro fator passa a −17,5465383 e só tem interpretação com o sentido da carga invertido.
+
+No modelo espacial, UX e UY são travados nas duas pontas e RZ na base remove a rotação rígida axial. Girar a seção em 90° gira a direção de deslocamento lateral do modo de menor inércia em 90° e preserva λ dentro de 5 × 10⁻⁶. Liberar UX do topo no exemplo plano deixa a rotação rígida e produz diagnóstico antes de iniciar o motor. Com carga transversal e sem força normal significativa, nenhum fator é publicado.
+
+Os testes de integração verificam saída completa e convergência. Os cenários de interface exercitam o cancelamento pelo ID e o descarte das formas ao editar apoios. Com `OOFEM_BIN`, a visualização usa autovalores e deslocamentos calculados pelo executável real para o deck recebido na fronteira IPC.

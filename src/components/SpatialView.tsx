@@ -54,7 +54,7 @@ import type {
   Selection,
   StructuralNode,
 } from "../domain/model";
-import type { StructuralResult } from "../solver/oofem";
+import type { MemberShape, StructuralResult } from "../solver/oofem";
 import { restrainedDofs, supportBasis } from "../domain/supports";
 import type { Theme } from "../theme";
 import { additiveSelection } from "./WorkPlaneView";
@@ -279,6 +279,7 @@ export default function SpatialView({
   showMemberAxes,
   selection,
   result,
+  bucklingShape,
   onSelect,
   onPickLoad,
   onPanel,
@@ -294,6 +295,7 @@ export default function SpatialView({
   showMemberAxes: boolean;
   selection: SelectedObject[];
   result: StructuralResult | null;
+  bucklingShape?: MemberShape;
   onSelect: (s: Selection, additive: boolean) => void;
   onPanel: (id: string) => void;
   onLoadPanel: (id: string) => void;
@@ -311,18 +313,20 @@ export default function SpatialView({
   const pickLoad = useRef(onPickLoad);
   pickLoad.current = onPickLoad;
   const [error, setError] = useState(false);
+  const shape = bucklingShape ?? result?.members;
+  const showLoads = layers.loads && !bucklingShape;
   const deformationScale = useMemo(() => {
-    if (!result) return 0;
+    if (!shape) return 0;
     const bounds = new THREE.Box3().setFromPoints(
       project.nodes.map(scenePoint),
     );
     const span = bounds.getSize(new THREE.Vector3()).length();
     let max = 0;
-    for (const stations of Object.values(result.members))
+    for (const stations of Object.values(shape))
       for (const s of stations)
         max = Math.max(max, Math.hypot(s.ux, s.uy, s.uz));
     return max > 1e-12 ? (Math.max(span, 1) * 0.14) / max : 1;
-  }, [project.nodes, result]);
+  }, [project.nodes, shape]);
   useEffect(() => {
     const el = container.current!;
     let renderer: THREE.WebGLRenderer;
@@ -541,7 +545,7 @@ export default function SpatialView({
     );
     const pattern = project.loadPatterns.find(({ id }) => id === patternId);
     const wind =
-      layers.loads && pattern ? patternWind(nodes, project.mode, pattern) : [];
+      showLoads && pattern ? patternWind(nodes, project.mode, pattern) : [];
     const nodalActions = [
       ...(pattern?.nodal ?? []),
       ...wind.flatMap((w) => w.loads),
@@ -568,7 +572,7 @@ export default function SpatialView({
             "force",
           );
     }
-    if (layers.loads)
+    if (showLoads)
       for (const panel of project.loadPanels ?? []) {
         const data = distributeLoadPanel(project, panel);
         for (const region of data.regions) {
@@ -661,7 +665,7 @@ export default function SpatialView({
       }
       let areaLabel = "";
       const action = pattern?.panelActions?.find((a) => a.panelId === panel.id);
-      if (layers.loads && action) {
+      if (showLoads && action) {
         const k = panelEdges.indexOf(action.edge),
           edge = pts[k].clone().lerp(pts[(k + 1) % 4], 0.5);
         if (Object.values(action.traction).some(Boolean))
@@ -760,7 +764,7 @@ export default function SpatialView({
           : s.materials.slab,
       );
       s.model.add(surface);
-      const action = layers.loads
+      const action = showLoads
         ? pattern?.pressure.find((load) => load.slabId === slab.id)
         : undefined;
       let pressureLabel = action?.pz
@@ -920,7 +924,7 @@ export default function SpatialView({
           }
         }
       }
-      const loads = layers.loads
+      const loads = showLoads
         ? (pattern?.uniform.filter((load) => load.memberId === m.id) ?? [])
         : [];
       annotate(
@@ -937,7 +941,7 @@ export default function SpatialView({
         ],
         selectedIds.has(`member:${m.id}`),
       );
-      if (layers.loads) {
+      if (showLoads) {
         const axes = beamAxes(axis.start, axis.end, m.roll, project.mode);
         const temperature = pattern?.thermal?.find((f) => f.memberId === m.id);
         if (temperature && thermalLabel(temperature)) {
@@ -1024,7 +1028,7 @@ export default function SpatialView({
           label.element.dataset.pointLoad = load.id;
         }
       }
-      const stations = result?.members[m.id];
+      const stations = shape?.[m.id];
       if (stations) {
         const positions = stations.map((v) => {
           const p = interpolate(axis.faceI, axis.faceJ, v.t);
@@ -1051,7 +1055,7 @@ export default function SpatialView({
       sphere.position.set(n.x, n.z, -n.y);
       sphere.userData.selection = { kind: "node", id: n.id };
       s.model.add(sphere);
-      const loads = layers.loads
+      const loads = showLoads
         ? nodalActions.filter((load) => load.nodeId === n.id)
         : [];
       const blocked = restrainedDofs(n.restraints);
@@ -1099,11 +1103,11 @@ export default function SpatialView({
   }, [
     project,
     selection,
-    result,
+    shape,
     deformationScale,
     patternId,
     layers.labels,
-    layers.loads,
+    showLoads,
     units,
     layers.mesh,
     showPanelAxes,
@@ -1177,7 +1181,10 @@ export default function SpatialView({
       <div className="view-heading">
         <span>
           <i className="view-dot mint" />
-          Perspectiva 3D <small>{result ? "DEFORMADA" : "MODELO"}</small>
+          Perspectiva 3D{" "}
+          <small>
+            {bucklingShape ? "FLAMBAGEM" : result ? "DEFORMADA" : "MODELO"}
+          </small>
         </span>
         <div className="view-actions">
           <button
@@ -1218,11 +1225,13 @@ export default function SpatialView({
       <div className="view-foot">
         <span>Arraste para orbitar · Scroll para zoom</span>
         <span>
-          {result
-            ? `×${deformationScale.toFixed(1)}`
-            : project.mode === "planar"
-              ? "Y = 0"
-              : `XYZ · ${units.length}`}
+          {bucklingShape
+            ? "Forma de flambagem · amplitude gráfica"
+            : result
+              ? `×${deformationScale.toFixed(1)}`
+              : project.mode === "planar"
+                ? "Y = 0"
+                : `XYZ · ${units.length}`}
         </span>
       </div>
     </section>

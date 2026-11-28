@@ -104,7 +104,7 @@ import {
 import { applyTabularImport } from "./domain/tabularImport";
 import { applyTheme, readTheme, saveTheme, type Theme } from "./theme";
 import { UnitsDialog, useUnits } from "./components/Units";
-import { formatQuantity } from "./units";
+import { formatQuantity, formatUnitValue } from "./units";
 import WorkPlaneView, {
   additiveSelection,
   type Display,
@@ -143,6 +143,12 @@ import EnvelopeResults, {
 } from "./components/EnvelopeResults";
 import SolverSettings from "./components/SolverSettings";
 import RunHistory from "./components/RunHistory";
+import { BucklingDialog } from "./components/BucklingDialog";
+import {
+  exportBuckling,
+  parseBuckling,
+  type BucklingResult,
+} from "./solver/buckling";
 import LoadDefinitions, {
   type LoadDefinitionsPage,
 } from "./components/LoadDefinitions";
@@ -166,6 +172,7 @@ import {
   analyze,
   cancelAnalysis,
   desktop,
+  executeAnalysis,
   exportFile,
   openProject,
   saveProject,
@@ -362,6 +369,16 @@ export default function App() {
     null,
   );
   const [showRunHistory, setShowRunHistory] = useState(false);
+  const [showBuckling, setShowBuckling] = useState(false);
+  const [bucklingResult, setBucklingResult] = useState<BucklingResult | null>(
+    null,
+  );
+  const [bucklingMode, setBucklingMode] = useState<number | null>(null);
+  const [bucklingMessage, setBucklingMessage] = useState("");
+  const activeMode = bucklingResult?.modes.find(
+    (mode) => mode.number === bucklingMode,
+  );
+  const bucklingShape = activeMode?.shape ?? undefined;
   const [message, setMessage] = useState(
     "Pronto para modelar. Selecione Barra (B) e marque duas extremidades no plano de trabalho.",
   );
@@ -524,7 +541,10 @@ export default function App() {
         : "m"
       : beamDisplay;
   const showEnvelope =
-    Boolean(envelopeResult) && envelopeView === "members" && tool === "select";
+    !bucklingShape &&
+    Boolean(envelopeResult) &&
+    envelopeView === "members" &&
+    tool === "select";
   const result = envelope ? null : combined ? combined.result : caseResult;
   const visibleDisplay = showEnvelope
     ? envelopeComponent
@@ -624,6 +644,9 @@ export default function App() {
   const invalidateResults = useCallback(() => {
     modelRevision.current++;
     setCaseResults(new Map());
+    setBucklingResult(null);
+    setBucklingMode(null);
+    setBucklingMessage("");
     setDisplay("model");
     setPreferredSection(null);
     setMessage(
@@ -730,6 +753,7 @@ export default function App() {
       );
   };
   const changeTool = (t: Tool) => {
+    if (t !== "select") setBucklingMode(null);
     if (
       (t === "slab" || t === "slabPolygon") &&
       (!spatial || plane.kind !== "XY" || p.slabs.length >= 2)
@@ -768,6 +792,7 @@ export default function App() {
     });
   };
   const showDisplay = (value: Display | SlabDisplay) => {
+    setBucklingMode(null);
     if (slab && isSlabDisplay(value)) {
       setActivePanel("primary");
       setPlanes((v) => ({
@@ -908,7 +933,8 @@ export default function App() {
         launchDialog === "selection" ||
         settings ||
         confirmation ||
-        showRunHistory
+        showRunHistory ||
+        showBuckling
       )
         return;
       if (launchDialog) {
@@ -1292,6 +1318,73 @@ Equilíbrio global verificado. ${outcome.result.panels ? "Consulte os deslocamen
     if (available.length === 1) setRight(true);
     setMessage(diagnostic.action);
   };
+  const runBuckling = async (referenceId: string, count: number) => {
+    if (runLock.current) return;
+    const snapshot = current.current;
+    const revision = modelRevision.current;
+    const lock = { stop: false };
+    runLock.current = lock;
+    const id = uid();
+    setActiveRun({ id, ready: false, cancelling: false });
+    setBucklingResult(null);
+    setBucklingMode(null);
+    setBucklingMessage("");
+    let log: RunLog | null = null;
+    try {
+      const input = exportBuckling(snapshot, referenceId, count);
+      const caseName = snapshot.analysisCases.find(
+        ({ id }) => id === referenceId,
+      )!.name;
+      const execution = await executeAnalysis(
+        input.deck,
+        executable,
+        {
+          runId: id,
+          projectName: snapshot.name,
+          caseName: Array.from(`Flambagem · ${caseName}`)
+            .slice(0, 120)
+            .join(""),
+        },
+        () => {
+          setActiveRun((active) =>
+            active?.id === id ? { ...active, ready: true } : active,
+          );
+        },
+      );
+      log = execution.log;
+      setLastLog(log);
+      if (modelRevision.current !== revision) {
+        setBucklingMessage(
+          "O modelo mudou durante a flambagem. Calcule novamente na revisão atual.",
+        );
+        return;
+      }
+      if (lock.stop || log.summary.status === "cancelled") {
+        setBucklingMessage("Flambagem cancelada.");
+        return;
+      }
+      if (!execution.output || log.summary.status !== "completed")
+        throw new Error(log.summary.message);
+      setBucklingResult(
+        parseBuckling(execution.output, `${log.stdout}\n${log.stderr}`, input),
+      );
+      if (execution.historyError) setBucklingMessage(execution.historyError);
+    } catch (error) {
+      const failure = error instanceof Error ? error.message : String(error);
+      const diagnostics = diagnoseSolverFailure(
+        failure,
+        log?.stdout ?? "",
+        log?.stderr ?? "",
+      );
+      if (log && diagnostics.length)
+        saveDiagnosticContext(id, snapshot, diagnostics);
+      if (modelRevision.current === revision)
+        setBucklingMessage(diagnostics[0]?.message ?? failure);
+    } finally {
+      runLock.current = null;
+      setActiveRun(null);
+    }
+  };
   const cancel = async () => {
     const lock = runLock.current;
     if (!lock || !activeRun?.ready || activeRun.cancelling) return;
@@ -1302,7 +1395,10 @@ Equilíbrio global verificado. ${outcome.result.panels ? "Consulte os deslocamen
     try {
       if (await cancelAnalysis(id)) return;
     } catch (e) {
-      if (runLock.current === lock) setMessage(String(e));
+      if (runLock.current === lock) {
+        if (showBuckling) setBucklingMessage(String(e));
+        else setMessage(String(e));
+      }
     }
     setActiveRun((active) =>
       active?.id === id ? { ...active, cancelling: false } : active,
@@ -1758,6 +1854,17 @@ Equilíbrio global verificado. ${outcome.result.panels ? "Consulte os deslocamen
               <div className="ribbon-group">
                 <button
                   className="tool-button"
+                  onClick={() => {
+                    setBucklingMessage("");
+                    setShowBuckling(true);
+                  }}
+                  disabled={running}
+                >
+                  <MoveUpRight size={21} />
+                  <span>Flambagem</span>
+                </button>
+                <button
+                  className="tool-button"
                   aria-label="Histórico de análises"
                   onClick={() => setShowRunHistory(true)}
                 >
@@ -2202,11 +2309,22 @@ Equilíbrio global verificado. ${outcome.result.panels ? "Consulte os deslocamen
             </button>
             <select
               aria-label="Visualização dos resultados"
-              value={showSlabMap ? display : visibleDisplay}
+              value={
+                bucklingShape
+                  ? "buckling"
+                  : showSlabMap
+                    ? display
+                    : visibleDisplay
+              }
               onChange={(e) =>
                 showDisplay(e.target.value as Display | SlabDisplay)
               }
             >
+              {bucklingShape && (
+                <option value="buckling" disabled>
+                  Forma de flambagem
+                </option>
+              )}
               {!showEnvelope && (
                 <option value="model">Geometria e cargas</option>
               )}
@@ -2331,15 +2449,16 @@ Equilíbrio global verificado. ${outcome.result.panels ? "Consulte os deslocamen
                   selection={shownSelection}
                   tool={active ? tool : "select"}
                   quick={active && tool === "member" && memberMode === "span"}
-                  result={result}
+                  result={bucklingShape ? null : result}
+                  bucklingShape={bucklingShape}
                   envelope={
                     showEnvelope && envelopeResult
                       ? envelopeResult.members
                       : null
                   }
-                  sectionPlot={sectionPlot}
+                  sectionPlot={bucklingShape ? null : sectionPlot}
                   onSection={inspectSection}
-                  display={visibleDisplay}
+                  display={bucklingShape ? "deformed" : visibleDisplay}
                   floorMaps={floorMaps}
                   slabMap={
                     view.plane.kind === "XY" && view.guide.id === slab?.levelId
@@ -2385,7 +2504,12 @@ Equilíbrio global verificado. ${outcome.result.panels ? "Consulte os deslocamen
                 showPanelAxes={showPanelAxes}
                 showMemberAxes={showMemberAxes}
                 selection={shownSelection}
-                result={visibleDisplay === "deformed" ? result : null}
+                result={
+                  !bucklingShape && visibleDisplay === "deformed"
+                    ? result
+                    : null
+                }
+                bucklingShape={bucklingShape}
                 onSelect={selectObject}
               />
             )}
@@ -2436,6 +2560,7 @@ Equilíbrio global verificado. ${outcome.result.panels ? "Consulte os deslocamen
               </span>
             </div>
           ) : (
+            !bucklingShape &&
             visibleDisplay !== "model" && (
               <div className="diagram-caption">
                 {visibleDisplay === "deformed"
@@ -2446,7 +2571,26 @@ Equilíbrio global verificado. ${outcome.result.panels ? "Consulte os deslocamen
               </div>
             )
           )}
-          {hasPanels ? (
+          {bucklingShape && activeMode ? (
+            <div
+              className="diagram-caption buckling-caption"
+              aria-label="Forma de flambagem ativa"
+            >
+              <span>
+                Modo {activeMode.number} · λ ={" "}
+                {formatUnitValue(activeMode.factor)} · amplitude gráfica
+                {activeMode.interpretation === "reverse"
+                  ? " · sentido da carga invertido"
+                  : ""}
+              </span>
+              <button onClick={() => setShowBuckling(true)}>
+                Ver modos e carregamento
+              </button>
+              <button onClick={() => setBucklingMode(null)}>
+                Sair da forma de flambagem
+              </button>
+            </div>
+          ) : hasPanels ? (
             <SurfacePanelResults
               result={caseResult?.panels}
               caseName={analysisCase.name}
@@ -2638,15 +2782,17 @@ Equilíbrio global verificado. ${outcome.result.panels ? "Consulte os deslocamen
       <footer className="status-bar">
         <span>
           <ShieldCheck size={13} />
-          {envelopeResult
-            ? "Envelope disponível"
-            : result
-              ? combination
-                ? "Combinação disponível"
-                : "Análise concluída"
-              : running
-                ? "Análise em andamento"
-                : "Modelo em edição"}
+          {bucklingShape
+            ? "Forma de flambagem"
+            : envelopeResult
+              ? "Envelope disponível"
+              : result
+                ? combination
+                  ? "Combinação disponível"
+                  : "Análise concluída"
+                : running
+                  ? "Análise em andamento"
+                  : "Modelo em edição"}
         </span>
         <span>
           {tool === "pointLoad"
@@ -2735,6 +2881,26 @@ Equilíbrio global verificado. ${outcome.result.panels ? "Consulte os deslocamen
           }
           edit={edit}
           close={() => setShowCuts(false)}
+        />
+      )}
+      {showBuckling && (
+        <BucklingDialog
+          project={p}
+          initialCase={caseId}
+          result={bucklingResult}
+          message={bucklingMessage}
+          running={running}
+          canCancel={Boolean(activeRun?.ready && !activeRun.cancelling)}
+          onCancel={() => void cancel()}
+          onRun={(caseId, count) => void runBuckling(caseId, count)}
+          onShowMode={(number) => {
+            changeTool("select");
+            if (spatial && (layout === "single" || layout === "planes"))
+              setLayout("dual");
+            setBucklingMode(number);
+            setShowBuckling(false);
+          }}
+          onClose={() => setShowBuckling(false)}
         />
       )}
       {showRunHistory && (
