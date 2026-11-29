@@ -19,6 +19,7 @@ export interface MassEntry {
   objectId: string;
   objectName: string;
   levelId: string;
+  distribution: "concentrada" | "distribuída";
   mass: MassVector;
 }
 
@@ -63,13 +64,14 @@ function nearestLevel(project: Project, z: number) {
 
 function massAtLevel(
   project: Project,
-  entry: Omit<MassEntry, "levelId" | "mass">,
+  entry: Omit<MassEntry, "levelId" | "mass" | "distribution">,
   mass: MassVector,
   startZ: number,
   endZ = startZ,
 ) {
   return levelFractions(project, startZ, endZ).map((share) => ({
     ...entry,
+    distribution: (entry.origin === "massa nodal" || entry.id.includes("/nodal/") ? "concentrada" : "distribuída") as MassEntry["distribution"],
     levelId: share.levelId,
     mass: {
       x: mass.x * share.fraction,

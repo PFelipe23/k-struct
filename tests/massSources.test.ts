@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
+import { exportOofem } from "../src/solver/oofem";
 import { beamExample, parseProject, sameAnalysisModel, serializeProject } from "../src/domain/model";
 import { emptyMassSource, massSourceErrors, massSourceInventory } from "../src/domain/massSources";
 
@@ -125,6 +126,7 @@ describe("fontes de massa", () => {
     second.name = "Fonte variável";
     migrated.massSources = [first, second];
     expect(sameAnalysisModel(withoutSources, migrated)).toBe(true);
+    expect(exportOofem(migrated, "EL").deck).toEqual(exportOofem(withoutSources, "EL").deck);
     expect(parseProject(serializeProject(migrated)).massSources?.map(({ name }) => name)).toEqual([
       "Fonte de massa 1",
       "Fonte variável",
