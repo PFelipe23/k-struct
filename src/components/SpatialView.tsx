@@ -54,6 +54,7 @@ import type {
   Selection,
   StructuralNode,
 } from "../domain/model";
+import type { MovingOverlay } from "../domain/movingLoads";
 import type { StructuralResult } from "../solver/oofem";
 import { restrainedDofs, supportBasis } from "../domain/supports";
 import type { Theme } from "../theme";
@@ -279,6 +280,7 @@ export default function SpatialView({
   showMemberAxes,
   selection,
   result,
+  vehicle,
   onSelect,
   onPickLoad,
   onPanel,
@@ -294,12 +296,14 @@ export default function SpatialView({
   showMemberAxes: boolean;
   selection: SelectedObject[];
   result: StructuralResult | null;
+  vehicle?: MovingOverlay;
   onSelect: (s: Selection, additive: boolean) => void;
   onPanel: (id: string) => void;
   onLoadPanel: (id: string) => void;
   onPickLoad?: (id: string, point: Point3) => void;
 }) {
   const { units } = useUnits();
+  const showLoads = layers.loads && !vehicle;
   const container = useRef<HTMLDivElement>(null),
     state = useRef<SceneState | null>(null);
   const loadPanelPick = useRef(onLoadPanel);
@@ -541,7 +545,7 @@ export default function SpatialView({
     );
     const pattern = project.loadPatterns.find(({ id }) => id === patternId);
     const wind =
-      layers.loads && pattern ? patternWind(nodes, project.mode, pattern) : [];
+      showLoads && pattern ? patternWind(nodes, project.mode, pattern) : [];
     const nodalActions = [
       ...(pattern?.nodal ?? []),
       ...wind.flatMap((w) => w.loads),
@@ -568,7 +572,7 @@ export default function SpatialView({
             "force",
           );
     }
-    if (layers.loads)
+    if (showLoads)
       for (const panel of project.loadPanels ?? []) {
         const data = distributeLoadPanel(project, panel);
         for (const region of data.regions) {
@@ -661,7 +665,7 @@ export default function SpatialView({
       }
       let areaLabel = "";
       const action = pattern?.panelActions?.find((a) => a.panelId === panel.id);
-      if (layers.loads && action) {
+      if (showLoads && action) {
         const k = panelEdges.indexOf(action.edge),
           edge = pts[k].clone().lerp(pts[(k + 1) % 4], 0.5);
         if (Object.values(action.traction).some(Boolean))
@@ -760,7 +764,7 @@ export default function SpatialView({
           : s.materials.slab,
       );
       s.model.add(surface);
-      const action = layers.loads
+      const action = showLoads
         ? pattern?.pressure.find((load) => load.slabId === slab.id)
         : undefined;
       let pressureLabel = action?.pz
@@ -920,7 +924,7 @@ export default function SpatialView({
           }
         }
       }
-      const loads = layers.loads
+      const loads = showLoads
         ? (pattern?.uniform.filter((load) => load.memberId === m.id) ?? [])
         : [];
       annotate(
@@ -937,7 +941,7 @@ export default function SpatialView({
         ],
         selectedIds.has(`member:${m.id}`),
       );
-      if (layers.loads) {
+      if (showLoads) {
         const axes = beamAxes(axis.start, axis.end, m.roll, project.mode);
         const temperature = pattern?.thermal?.find((f) => f.memberId === m.id);
         if (temperature && thermalLabel(temperature)) {
@@ -1051,7 +1055,7 @@ export default function SpatialView({
       sphere.position.set(n.x, n.z, -n.y);
       sphere.userData.selection = { kind: "node", id: n.id };
       s.model.add(sphere);
-      const loads = layers.loads
+      const loads = showLoads
         ? nodalActions.filter((load) => load.nodeId === n.id)
         : [];
       const blocked = restrainedDofs(n.restraints);
@@ -1095,15 +1099,46 @@ export default function SpatialView({
         s.model.add(support);
       }
     }
+    if (vehicle) {
+      for (const { from, to } of vehicle.route.pieces) {
+        const path = new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints([
+            scenePoint(from),
+            scenePoint(to),
+          ]),
+          s.materials.selectedMember,
+        );
+        s.model.add(path);
+      }
+      for (const { number, point, force, memberId } of vehicle.axles) {
+        const span = vehicle.route.pieces.find(
+          (piece) => piece.memberId === memberId,
+        )!.span;
+        const at = scenePoint(point);
+        drawPointAction(
+          s.model,
+          s.materials.load,
+          at,
+          scale(vehicle.direction, force),
+          span,
+          "force",
+        );
+        const label = annotate(s.model, at, [
+          `Eixo ${number} · ${formatQuantity(force, "force", units)} ${units.force}`,
+        ])!;
+        label.element.classList.add("scene-point-load");
+      }
+    }
     s.render();
   }, [
     project,
     selection,
     result,
     deformationScale,
+    vehicle,
     patternId,
     layers.labels,
-    layers.loads,
+    showLoads,
     units,
     layers.mesh,
     showPanelAxes,

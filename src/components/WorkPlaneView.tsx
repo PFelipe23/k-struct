@@ -34,6 +34,7 @@ import {
   parseDecimalInput,
   planeCoordinates,
   planePoint,
+  scale,
   relativePointOnPlane,
   tolerance,
   type Coordinate,
@@ -45,6 +46,7 @@ import type { Project, SelectedObject, Selection } from "../domain/model";
 import type { MemberForceComponent } from "../solver/combinations";
 import type { MemberEnvelopeResult } from "../solver/envelopes";
 import type { SectionCursor, MemberDiagram } from "../solver/memberDiagram";
+import type { MovingOverlay } from "../domain/movingLoads";
 import type { StructuralResult } from "../solver/oofem";
 import { pickGuideSpan } from "../domain/guideSpan";
 import { memberAxis, memberOnPlane } from "../domain/memberOffsets";
@@ -100,6 +102,7 @@ interface Props {
   onPickLoad?: (id: string, point: Point3) => void;
   onSpan: (from: Point3, to: Point3) => void;
   result: StructuralResult | null;
+  vehicle?: MovingOverlay;
   envelope: MemberEnvelopeResult | null;
   sectionPlot: {
     memberId: string;
@@ -150,6 +153,7 @@ export default function WorkPlaneView({
   onSpan,
   onPickLoad,
   result,
+  vehicle,
   envelope: envelopeResult,
   sectionPlot,
   onSection,
@@ -196,6 +200,7 @@ export default function WorkPlaneView({
     if (quick) setCursor(null);
   }, [quick, plane.kind, plane.offset, project.id]);
   const { labels } = layers;
+  const showLoads = layers.loads && !vehicle;
   const mesh = useMemo(
     () => (layers.mesh ? beamMeshLayout(project) : null),
     [layers.mesh, project],
@@ -214,7 +219,7 @@ export default function WorkPlaneView({
   const hasMemberSelection = selection.some((item) => item.kind === "member");
   const patterns = project.loadPatterns.find((p) => p.id === patternId)!;
   const wind =
-    layers.loads && display === "model"
+    showLoads && display === "model"
       ? patternWind(nodeMap, project.mode, patterns)
       : [];
   const nodalActions = [...patterns.nodal, ...wind.flatMap((w) => w.loads)];
@@ -799,7 +804,7 @@ export default function WorkPlaneView({
             strokeDasharray="8 3"
           />
         )}
-        {layers.loads &&
+        {showLoads &&
           plane.kind === "XY" &&
           project.loadPanels?.map((panel) => {
             const data = distributeLoadPanel(project, panel);
@@ -854,7 +859,7 @@ export default function WorkPlaneView({
           }
           if (trace.length < 2) return null;
           const action =
-            layers.loads &&
+            showLoads &&
             patterns.panelActions?.find((a) => a.panelId === panel.id);
           let distributionView;
           if (action && (action.distribution || action.pressure)) {
@@ -973,7 +978,7 @@ export default function WorkPlaneView({
               (slabMap?.result.slabId === slab.id ? slabMap : null)
             }
             pressure={
-              layers.loads
+              showLoads
                 ? patterns.pressure.find((a) => a.slabId === slab.id)
                 : undefined
             }
@@ -988,13 +993,40 @@ export default function WorkPlaneView({
             }}
           />
         ))}
+        {vehicle?.route.pieces
+          .filter(({ from, to }) => onPlane(from, plane) && onPlane(to, plane))
+          .map(({ from, to, memberId }) => (
+            <line
+              key={memberId}
+              x1={sx(from[axisU])}
+              y1={sy(from[axisV])}
+              x2={sx(to[axisU])}
+              y2={sy(to[axisV])}
+              className="moving-route-mark"
+              pointerEvents="none"
+            />
+          ))}
+        {vehicle?.axles
+          .filter(({ point }) => onPlane(point, plane))
+          .map(({ number, point, force }) => (
+            <PointLoadGlyph
+              key={number}
+              x={sx(point[axisU])}
+              y={sy(point[axisV])}
+              axes={[axisU, axisV, normal]}
+              vector={scale(vehicle.direction, force)}
+              label={`Eixo ${number} · ${formatQuantity(force, "force", units)} ${units.force}`}
+              kind="force"
+              marker={markerId}
+            />
+          ))}
         {bars.map((m) => {
           const a = nodeMap.get(m.start)!,
             b = nodeMap.get(m.end)!;
           const line = memberAxis(m, a, b);
           const thermal =
             display === "model" &&
-            layers.loads &&
+            showLoads &&
             patterns.thermal?.find((f) => f.memberId === m.id);
           const u = line.faceI[axisU],
             v = line.faceI[axisV],
@@ -1236,7 +1268,7 @@ export default function WorkPlaneView({
                   marker={markerId}
                 />
               )}
-              {layers.loads &&
+              {showLoads &&
                 displayedPatterns.flatMap((pattern) =>
                   (pattern.distributed ?? [])
                     .filter((load) => load.memberId === m.id)
@@ -1259,7 +1291,7 @@ export default function WorkPlaneView({
                       />
                     )),
                 )}
-              {layers.loads &&
+              {showLoads &&
                 display === "model" &&
                 (patterns.points ?? [])
                   .filter((l) => l.memberId === m.id)
@@ -1335,44 +1367,42 @@ export default function WorkPlaneView({
                   {m.name}
                 </text>
               )}
-              {layers.loads &&
-                display === "model" &&
-                components.some(Boolean) && (
-                  <g className="load-shape">
-                    {norm > 0 &&
-                      Array.from({ length: 9 }, (_, i) =>
-                        arrow(
-                          sx(
-                            line.start[axisU] +
-                              ((line.end[axisU] - line.start[axisU]) * i) / 8,
-                          ),
-                          sy(
-                            line.start[axisV] +
-                              ((line.end[axisV] - line.start[axisV]) * i) / 8,
-                          ),
-                          (qu / norm) * 34,
-                          (-qv / norm) * 34,
-                          String(i),
+              {showLoads && display === "model" && components.some(Boolean) && (
+                <g className="load-shape">
+                  {norm > 0 &&
+                    Array.from({ length: 9 }, (_, i) =>
+                      arrow(
+                        sx(
+                          line.start[axisU] +
+                            ((line.end[axisU] - line.start[axisU]) * i) / 8,
                         ),
-                      )}
-                    <text
-                      x={sx(u + du / 2)}
-                      y={sy(v + dv / 2) - (qv <= 0 ? 45 : -55)}
-                      textAnchor="middle"
-                    >
-                      {components
-                        .flatMap((q, i) =>
-                          q
-                            ? [
-                                `q${coordinates[i].toUpperCase()} ${formatQuantity(q, "distributedLoad", units)}`,
-                              ]
-                            : [],
-                        )
-                        .join(" · ")}{" "}
-                      {units.distributedLoad}
-                    </text>
-                  </g>
-                )}
+                        sy(
+                          line.start[axisV] +
+                            ((line.end[axisV] - line.start[axisV]) * i) / 8,
+                        ),
+                        (qu / norm) * 34,
+                        (-qv / norm) * 34,
+                        String(i),
+                      ),
+                    )}
+                  <text
+                    x={sx(u + du / 2)}
+                    y={sy(v + dv / 2) - (qv <= 0 ? 45 : -55)}
+                    textAnchor="middle"
+                  >
+                    {components
+                      .flatMap((q, i) =>
+                        q
+                          ? [
+                              `q${coordinates[i].toUpperCase()} ${formatQuantity(q, "distributedLoad", units)}`,
+                            ]
+                          : [],
+                      )
+                      .join(" · ")}{" "}
+                    {units.distributedLoad}
+                  </text>
+                </g>
+              )}
               {diagram &&
                 (display === "deformed" ? (
                   <polyline
@@ -1674,27 +1704,25 @@ export default function WorkPlaneView({
                   {n.name}
                 </text>
               )}
-              {layers.loads &&
-                display === "model" &&
-                (norm > 0 || fn !== 0) && (
-                  <g className="load-shape">
-                    {norm > 0 &&
-                      arrow(x, y, (fu / norm) * 50, (-fv / norm) * 50, "nodal")}
-                    <text x={x + 12} y={y - (norm > 0 ? 52 : 28)}>
-                      {coordinates
-                        .flatMap((k) =>
-                          force(k)
-                            ? [
-                                `F${k.toUpperCase()} ${formatQuantity(force(k), "force", units)}`,
-                              ]
-                            : [],
-                        )
-                        .join(" · ")}{" "}
-                      {units.force}
-                    </text>
-                  </g>
-                )}
-              {layers.loads && display === "model" && moments.length > 0 && (
+              {showLoads && display === "model" && (norm > 0 || fn !== 0) && (
+                <g className="load-shape">
+                  {norm > 0 &&
+                    arrow(x, y, (fu / norm) * 50, (-fv / norm) * 50, "nodal")}
+                  <text x={x + 12} y={y - (norm > 0 ? 52 : 28)}>
+                    {coordinates
+                      .flatMap((k) =>
+                        force(k)
+                          ? [
+                              `F${k.toUpperCase()} ${formatQuantity(force(k), "force", units)}`,
+                            ]
+                          : [],
+                      )
+                      .join(" · ")}{" "}
+                    {units.force}
+                  </text>
+                </g>
+              )}
+              {showLoads && display === "model" && moments.length > 0 && (
                 <text x={x + 16} y={y + 35} className="moment-label">
                   {moments.join(" · ")} {units.moment}
                 </text>

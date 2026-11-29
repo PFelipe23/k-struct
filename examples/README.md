@@ -31,3 +31,7 @@ Abra o modelo e clique em **Analisar**. Em **Resultados dos painéis espaciais**
 ## Pórtico com painel de carga
 
 Abra o exemplo e clique em **PC1 · Painel de carga**. O painel mede 6 × 4 m e aplica −5 kN/m² em Z. Em **Duas direções**, V1 e V3 recebem −40 kN cada, e V2 e V4 recebem −20 kN cada. Expanda **Cargas lineares por trecho** para consultar os valores ao longo das vigas. Em **Uma direção · vão AD**, V1 e V3 passam a receber −60 kN cada. Aplique e clique em **Analisar** para conferir os +30 kN em cada um dos quatro apoios. [Projeto](portico-painel-de-carga.kstruct.json) · [Referência analítica](../docs/VALIDATION.md#ks-47--distribuição-de-cargas-de-painel-às-vigas)
+
+## Viga de 10 m com veículo de dois eixos
+
+Abra a [viga biapoiada](cargas-moveis-viga.kstruct.json) e selecione **Análise → Cargas móveis** no desktop. Use B1 no sentido i → j, direção −Z, 60 kN no primeiro eixo e 40 kN a 2 m atrás. Consulte M em x/L = 0,5 e use passo de 2,5 m. O máximo de 210 kN·m ocorre com o primeiro eixo a 5 m da entrada. Em **Ver veículo no modelo**, confira os eixos e a deformada daquele estado. No [modelo de duas barras](cargas-moveis-duas-barras.kstruct.json), acrescente B2 no sentido j → i e consulte x/L = 1 em B1. [Referências e tolerâncias](../docs/VALIDATION.md#ks-67--linhas-de-influência-e-cargas-móveis)

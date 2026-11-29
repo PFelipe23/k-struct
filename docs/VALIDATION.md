@@ -799,3 +799,23 @@ OOFEM 3.0, revisão `214b161`. Os ensaios em `tests/section-cuts.test.ts` usam a
 A consulta bloqueia o total em coincidências físicas, em decomposições indeterminadas ou com parcela elementar ausente. Os testes cobrem a reabertura do corte salvo, reavaliação da geometria, tolerância em arestas internas, ponto tangente e corte vazio. O teste de interface usa uma saída de viga capturada do OOFEM.
 
 A recuperação de cortante por equilíbrio do tensor fletor também pode ser consultada no [código do DKT do OOFEM 3.0](https://github.com/oofem/oofem/blob/214b161ed3acb471f2d0104b004c37fd73bafaa2/src/sm/Elements/Plates/dkt.C).
+
+## KS-67 — Linhas de influência e cargas móveis
+
+O [modelo de viga biapoiada](../examples/cargas-moveis-viga.kstruct.json) tem 10 m de vão. Use a barra B1 no sentido i → j e direção global −Z. A linha de reação vertical no apoio esquerdo é `1 − s/10`. Para momento no meio do vão, a referência é `s/2` antes da seção e `(10 − s)/2` depois. Com passo de 2,5 m, o OOFEM 3.0 reproduz:
+
+| Abscissa (m) | Reação esquerda (N/N) | Momento central (m) |
+| ---: | ---: | ---: |
+| 0 | 1 | 0 |
+| 2,5 | 0,75 | 1,25 |
+| 5 | 0,5 | 2,5 |
+| 7,5 | 0,25 | 1,25 |
+| 10 | 0 | 0 |
+
+Para o cortante na seção de 5 m, a passagem de i para j dá limites −0,5 e +0,5 N/N. O próprio ponto pode ser consultado no lado i ou j. Em veículo com 60 kN no primeiro eixo e 40 kN a 2 m atrás, o máximo ocorre com r = 5 m. A segunda força está a 3 m da entrada. A referência `60 × 2,5 + 40 × 1,5 = 210 kN·m` coincide com o caso direto gerado para a posição governante. As reações simultâneas são 58 kN e 42 kN.
+
+O [modelo em duas barras](../examples/cargas-moveis-duas-barras.kstruct.json) usa B1 no sentido i → j e B2 no sentido j → i. Consulte a ponta j de B1 (x/L = 1). O cálculo obtém o mesmo máximo para passos de 2,7 e 1,05 m, recupera os dois limites de cortante na junção e aplica um único registro de carga ao nó compartilhado. O primeiro eixo no ponto de entrada pertence ao caso na posição, mas não ao limite anterior. Com r = 10 m no limite posterior, só permanece o segundo eixo em 8 m. Após r = 12 m o veículo está fora da rota. Os testes usam tolerância absoluta de 0,0005 N·m no máximo da viga biapoiada.
+
+Um ensaio de convergência usa a mesma viga com ambas as rotações de apoio travadas. Para força unitária na posição a, com b = 10 − a, o momento central de referência é `−ab²/10² + 5b²(3a+b)/10³ − max(0,5−a)`. Fora de uma estação amostrada, em a = 3,1 m, reduzir o passo de 2,5 m para 0,5 m diminui o erro de interpolação por um fator superior a cinco.
+
+A suíte de interface com o motor real verifica o resultado de 210 kN·m, o nó compartilhado, a vista dos eixos, o cancelamento e a invalidação ao editar um apoio. A comparação da cópia persistida confirma que as posições transitórias dos eixos não são adicionadas como cargas manuais.

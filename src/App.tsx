@@ -143,6 +143,9 @@ import EnvelopeResults, {
 } from "./components/EnvelopeResults";
 import SolverSettings from "./components/SolverSettings";
 import RunHistory from "./components/RunHistory";
+import { MovingLoadsDialog } from "./components/MovingLoadsDialog";
+import { movingDirection, type MovingOptions } from "./domain/movingLoads";
+import { solveMovingLoads, type MovingResult } from "./solver/movingLoads";
 import LoadDefinitions, {
   type LoadDefinitionsPage,
 } from "./components/LoadDefinitions";
@@ -166,6 +169,7 @@ import {
   analyze,
   cancelAnalysis,
   desktop,
+  executeAnalysis,
   exportFile,
   openProject,
   saveProject,
@@ -362,6 +366,31 @@ export default function App() {
     null,
   );
   const [showRunHistory, setShowRunHistory] = useState(false);
+  const [showMovingLoads, setShowMovingLoads] = useState(false);
+  const [movingResult, setMovingResult] = useState<MovingResult | null>(null);
+  const [movingSetup, setMovingSetup] = useState<{
+    projectId: string;
+    options: MovingOptions;
+  } | null>(null);
+  const [movingPreview, setMovingPreview] = useState<
+    "minimum" | "maximum" | null
+  >(null);
+  const [movingProgress, setMovingProgress] = useState("");
+  const [movingError, setMovingError] = useState("");
+  const activeVehicle = movingPreview
+    ? movingResult?.[movingPreview]
+    : undefined;
+  const vehicleOverlay = useMemo(
+    () =>
+      activeVehicle && movingResult
+        ? {
+            route: movingResult.route,
+            axles: activeVehicle.axles,
+            direction: movingDirection(movingResult.options.direction),
+          }
+        : undefined,
+    [activeVehicle, movingResult],
+  );
   const [message, setMessage] = useState(
     "Pronto para modelar. Selecione Barra (B) e marque duas extremidades no plano de trabalho.",
   );
@@ -524,7 +553,10 @@ export default function App() {
         : "m"
       : beamDisplay;
   const showEnvelope =
-    Boolean(envelopeResult) && envelopeView === "members" && tool === "select";
+    !activeVehicle &&
+    Boolean(envelopeResult) &&
+    envelopeView === "members" &&
+    tool === "select";
   const result = envelope ? null : combined ? combined.result : caseResult;
   const visibleDisplay = showEnvelope
     ? envelopeComponent
@@ -624,6 +656,9 @@ export default function App() {
   const invalidateResults = useCallback(() => {
     modelRevision.current++;
     setCaseResults(new Map());
+    setMovingResult(null);
+    setMovingPreview(null);
+    setMovingError("");
     setDisplay("model");
     setPreferredSection(null);
     setMessage(
@@ -768,6 +803,7 @@ export default function App() {
     });
   };
   const showDisplay = (value: Display | SlabDisplay) => {
+    setMovingPreview(null);
     if (slab && isSlabDisplay(value)) {
       setActivePanel("primary");
       setPlanes((v) => ({
@@ -908,7 +944,8 @@ export default function App() {
         launchDialog === "selection" ||
         settings ||
         confirmation ||
-        showRunHistory
+        showRunHistory ||
+        showMovingLoads
       )
         return;
       if (launchDialog) {
@@ -1292,17 +1329,120 @@ Equilíbrio global verificado. ${outcome.result.panels ? "Consulte os deslocamen
     if (available.length === 1) setRight(true);
     setMessage(diagnostic.action);
   };
+  const runMovingLoads = async (options: MovingOptions) => {
+    if (runLock.current) return;
+    const snapshot = current.current;
+    const revision = modelRevision.current;
+    const lock = { stop: false };
+    runLock.current = lock;
+    const controller = new AbortController();
+    setActiveRun({ id: null, ready: false, cancelling: false });
+    setMovingSetup({ projectId: snapshot.id, options });
+    setMovingResult(null);
+    setMovingPreview(null);
+    setMovingError("");
+    setMovingProgress("Preparando a varredura…");
+    let lastRunId: string | undefined;
+    const obsolete = () => modelRevision.current !== revision;
+    const omitObsolete = () => {
+      if (lock.stop || obsolete()) controller.abort();
+      controller.signal.throwIfAborted();
+    };
+    try {
+      const result = await solveMovingLoads(
+        snapshot,
+        options,
+        async (input, index, total) => {
+          omitObsolete();
+          const id = uid();
+          setActiveRun({ id, ready: false, cancelling: false });
+          const label = `Cargas móveis · ${index}/${total}`;
+          setMovingProgress(
+            `Calculando cenário ${index} de ${total} no OOFEM…`,
+          );
+          const execution = await executeAnalysis(
+            input.deck,
+            executable,
+            {
+              runId: id,
+              projectName: snapshot.name,
+              caseName: label,
+            },
+            () => {
+              setActiveRun((active) =>
+                active?.id === id ? { ...active, ready: true } : active,
+              );
+              if (lock.stop || obsolete())
+                void cancelAnalysis(id).catch(() => undefined);
+            },
+          );
+          lastRunId = id;
+          setLastLog(execution.log);
+          if (execution.log.summary.status === "cancelled") lock.stop = true;
+          omitObsolete();
+          if (
+            !execution.output ||
+            execution.log.summary.status !== "completed"
+          ) {
+            const diagnostics = diagnoseSolverFailure(
+              execution.log.summary.message,
+              execution.log.stdout,
+              execution.log.stderr,
+              input,
+            );
+            throw new Error(
+              diagnostics[0]?.message ?? execution.log.summary.message,
+            );
+          }
+          if (execution.historyError) setMovingError(execution.historyError);
+          return execution.output;
+        },
+        controller.signal,
+      );
+      omitObsolete();
+      setMovingResult(result);
+    } catch (e) {
+      if (obsolete())
+        setMovingError(
+          "O modelo mudou. Recalcule a varredura na revisão atual.",
+        );
+      else if (lock.stop) setMovingError("Varredura cancelada.");
+      else {
+        const error = e instanceof Error ? e.message : String(e);
+        setMovingError(error);
+        if (lastRunId)
+          saveDiagnosticContext(
+            lastRunId,
+            snapshot,
+            diagnoseSolverFailure(error, "", ""),
+          );
+      }
+    } finally {
+      runLock.current = null;
+      setActiveRun(null);
+      setMovingProgress("");
+    }
+  };
   const cancel = async () => {
     const lock = runLock.current;
-    if (!lock || !activeRun?.ready || activeRun.cancelling) return;
+    if (
+      !lock ||
+      !activeRun ||
+      activeRun.cancelling ||
+      (!showMovingLoads && !activeRun.ready)
+    )
+      return;
     lock.stop = true;
     const { id } = activeRun;
     setActiveRun({ ...activeRun, cancelling: true });
-    if (!id) return;
+    if (!id || !activeRun.ready) return;
     try {
       if (await cancelAnalysis(id)) return;
     } catch (e) {
-      if (runLock.current === lock) setMessage(String(e));
+      if (runLock.current === lock) {
+        if (showMovingLoads) setMovingError(String(e));
+        else setMessage(String(e));
+      }
     }
     setActiveRun((active) =>
       active?.id === id ? { ...active, cancelling: false } : active,
@@ -1754,6 +1894,16 @@ Equilíbrio global verificado. ${outcome.result.panels ? "Consulte os deslocamen
               </button>
               <small>SOLVER NATIVO</small>
             </div>
+            <div className="ribbon-group">
+              <button
+                className="tool-button"
+                onClick={() => setShowMovingLoads(true)}
+                disabled={running}
+              >
+                <MoveUpRight size={21} />
+                <span>Cargas móveis</span>
+              </button>
+            </div>
             {desktop() && (
               <div className="ribbon-group">
                 <button
@@ -2202,11 +2352,22 @@ Equilíbrio global verificado. ${outcome.result.panels ? "Consulte os deslocamen
             </button>
             <select
               aria-label="Visualização dos resultados"
-              value={showSlabMap ? display : visibleDisplay}
+              value={
+                activeVehicle
+                  ? "vehicle"
+                  : showSlabMap
+                    ? display
+                    : visibleDisplay
+              }
               onChange={(e) =>
                 showDisplay(e.target.value as Display | SlabDisplay)
               }
             >
+              {activeVehicle && (
+                <option value="vehicle" disabled>
+                  Estado do veículo
+                </option>
+              )}
               {!showEnvelope && (
                 <option value="model">Geometria e cargas</option>
               )}
@@ -2331,15 +2492,16 @@ Equilíbrio global verificado. ${outcome.result.panels ? "Consulte os deslocamen
                   selection={shownSelection}
                   tool={active ? tool : "select"}
                   quick={active && tool === "member" && memberMode === "span"}
-                  result={result}
+                  result={activeVehicle?.structure ?? result}
+                  vehicle={vehicleOverlay}
                   envelope={
                     showEnvelope && envelopeResult
                       ? envelopeResult.members
                       : null
                   }
-                  sectionPlot={sectionPlot}
+                  sectionPlot={activeVehicle ? null : sectionPlot}
                   onSection={inspectSection}
-                  display={visibleDisplay}
+                  display={activeVehicle ? "deformed" : visibleDisplay}
                   floorMaps={floorMaps}
                   slabMap={
                     view.plane.kind === "XY" && view.guide.id === slab?.levelId
@@ -2385,7 +2547,11 @@ Equilíbrio global verificado. ${outcome.result.panels ? "Consulte os deslocamen
                 showPanelAxes={showPanelAxes}
                 showMemberAxes={showMemberAxes}
                 selection={shownSelection}
-                result={visibleDisplay === "deformed" ? result : null}
+                result={
+                  activeVehicle?.structure ??
+                  (visibleDisplay === "deformed" ? result : null)
+                }
+                vehicle={vehicleOverlay}
                 onSelect={selectObject}
               />
             )}
@@ -2436,6 +2602,7 @@ Equilíbrio global verificado. ${outcome.result.panels ? "Consulte os deslocamen
               </span>
             </div>
           ) : (
+            !activeVehicle &&
             visibleDisplay !== "model" && (
               <div className="diagram-caption">
                 {visibleDisplay === "deformed"
@@ -2446,7 +2613,25 @@ Equilíbrio global verificado. ${outcome.result.panels ? "Consulte os deslocamen
               </div>
             )
           )}
-          {hasPanels ? (
+          {activeVehicle ? (
+            <div
+              className="diagram-caption moving-caption"
+              aria-label="Estado simultâneo do veículo"
+            >
+              <span>
+                {movingPreview === "maximum" ? "Máximo" : "Mínimo"} · primeiro
+                eixo em{" "}
+                {formatQuantity(activeVehicle.position, "length", units)}{" "}
+                {units.length} · deformada ampliada
+              </span>
+              <button onClick={() => setShowMovingLoads(true)}>
+                Ver tabela de cargas móveis
+              </button>
+              <button onClick={() => setMovingPreview(null)}>
+                Sair do estado do veículo
+              </button>
+            </div>
+          ) : hasPanels ? (
             <SurfacePanelResults
               result={caseResult?.panels}
               caseName={analysisCase.name}
@@ -2735,6 +2920,28 @@ Equilíbrio global verificado. ${outcome.result.panels ? "Consulte os deslocamen
           }
           edit={edit}
           close={() => setShowCuts(false)}
+        />
+      )}
+      {showMovingLoads && (
+        <MovingLoadsDialog
+          project={p}
+          initial={movingSetup?.projectId === p.id ? movingSetup.options : null}
+          initialBound={movingPreview ?? "maximum"}
+          result={movingResult}
+          running={running}
+          cancelling={Boolean(activeRun?.cancelling)}
+          progress={movingProgress}
+          failure={movingError}
+          onRun={(options) => void runMovingLoads(options)}
+          onCancel={() => void cancel()}
+          onClose={() => setShowMovingLoads(false)}
+          onPreview={(bound) => {
+            changeTool("select");
+            if (spatial && (layout === "single" || layout === "planes"))
+              setLayout("dual");
+            setMovingPreview(bound);
+            setShowMovingLoads(false);
+          }}
         />
       )}
       {showRunHistory && (
