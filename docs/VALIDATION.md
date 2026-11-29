@@ -799,3 +799,21 @@ OOFEM 3.0, revisão `214b161`. Os ensaios em `tests/section-cuts.test.ts` usam a
 A consulta bloqueia o total em coincidências físicas, em decomposições indeterminadas ou com parcela elementar ausente. Os testes cobrem a reabertura do corte salvo, reavaliação da geometria, tolerância em arestas internas, ponto tangente e corte vazio. O teste de interface usa uma saída de viga capturada do OOFEM.
 
 A recuperação de cortante por equilíbrio do tensor fletor também pode ser consultada no [código do DKT do OOFEM 3.0](https://github.com/oofem/oofem/blob/214b161ed3acb471f2d0104b004c37fd73bafaa2/src/sm/Elements/Plates/dkt.C).
+
+## KS-63 — Vínculos unilaterais
+
+No OOFEM 3.0 do commit `214b161ed3acb471f2d0104b004c37fd73bafaa2`, o ensaio mínimo usou dois nós, um fixo e outro com somente UX livre. Com 1 kN de compressão, a mola bilateral `Spring` de 1.000 kN/m retornou UX = −1 mm. Com 10 kN, o deck acrescentou o batente de 3.000 kN/m e a ação equivalente de −6 kN no nó carregado. O OOFEM retornou UX = −4 mm. A força bruta de 12 kN na segunda mola é corrigida pela parcela da folga de 6 kN. O esforço físico do batente é 6 kN. [Lei e montagem do ramo](ARCHITECTURE.md#vínculos-unilaterais-ks-63)
+
+O [exemplo de batente](../examples/batente-com-folga.kstruct.json) usa normal global +X, folga inicial de 2 mm, mola bilateral de 1.000 kN/m e rigidez ativa de 3.000 kN/m. O caso de referência aplica FX = −1 kN. No ramo aberto, o equilíbrio fornece `|u| = F/kb` em compressão. No ramo fechado, `|u| = (F + ku g)/(kb + ku)`. No descarregamento, a abertura volta a ocorrer abaixo de 2 kN. Com 10 kN, as reações em +X somam 4 + 6 = 10 kN.
+
+| Fator | UX (mm) | Estado do batente | Força do batente (kN) | Folga restante (mm) |
+| ---: | ---: | --- | ---: | ---: |
+| 1 | −1 | Aberto | 0 | 1 |
+| 10 | −4 | Fechado | 6 | 0 |
+| 1 | −1 | Aberto | 0 | 1 |
+| −1 | +1 | Aberto | 0 | 3 |
+| 10 | −4 | Fechado | 6 | 0 |
+
+O [exemplo de tirante](../examples/tirante-com-folga.kstruct.json) inverte o ensaio com referência de +1 kN e eixo inicial i→j no sentido +X. Com fator 10, UX = +4 mm, e o tirante aplica −6 kN em j e +6 kN em i. Com fator −1, a compressão deixa o tirante frouxo e a mola bilateral sustenta FX = −1 kN com UX = −1 mm. Os testes aceitam erro absoluto de 0,5 nm e 0,5 µN nas comparações numéricas diretas.
+
+Com um e com quatro incrementos por trecho, os estados, as forças e os deslocamentos dos cinco alvos coincidem. Ao remover a mola bilateral do batente, o passo com −10 kN permanece em equilíbrio em −5,33333 mm. O próximo passo com +1 kN abre o único apoio horizontal e produz diagnóstico de mecanismo. O executor conserva o estado anterior e indica o passo interrompido. Os testes também verificam o cancelamento após um passo aceito, a abertura e o fechamento nas vistas e nas tabelas, e a invalidação ao editar a folga.

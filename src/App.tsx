@@ -104,7 +104,7 @@ import {
 import { applyTabularImport } from "./domain/tabularImport";
 import { applyTheme, readTheme, saveTheme, type Theme } from "./theme";
 import { UnitsDialog, useUnits } from "./components/Units";
-import { formatQuantity } from "./units";
+import { formatQuantity, formatUnitValue } from "./units";
 import WorkPlaneView, {
   additiveSelection,
   type Display,
@@ -143,6 +143,8 @@ import EnvelopeResults, {
 } from "./components/EnvelopeResults";
 import SolverSettings from "./components/SolverSettings";
 import RunHistory from "./components/RunHistory";
+import { UnilateralDialog } from "./components/UnilateralDialog";
+import { solveUnilateral, type UnilateralResult } from "./solver/unilateral";
 import LoadDefinitions, {
   type LoadDefinitionsPage,
 } from "./components/LoadDefinitions";
@@ -166,6 +168,7 @@ import {
   analyze,
   cancelAnalysis,
   desktop,
+  executeAnalysis,
   exportFile,
   openProject,
   saveProject,
@@ -184,6 +187,7 @@ const initialPlanes = (levelId = ""): Record<PlanePanel, PlaneChoice> => ({
 const initial = () => {
   try {
     const cached =
+      localStorage.getItem("kstruct.draft.v33") ??
       localStorage.getItem("kstruct.draft.v32") ??
       localStorage.getItem("kstruct.draft.v31") ??
       localStorage.getItem("kstruct.draft.v30") ??
@@ -362,6 +366,23 @@ export default function App() {
     null,
   );
   const [showRunHistory, setShowRunHistory] = useState(false);
+  const [showUnilateral, setShowUnilateral] = useState(false);
+  const [unilateralResult, setUnilateralResult] =
+    useState<UnilateralResult | null>(null);
+  const [unilateralStep, setUnilateralStep] = useState(0);
+  const [unilateralPreview, setUnilateralPreview] = useState(false);
+  const [unilateralProgress, setUnilateralProgress] = useState("");
+  const [unilateralError, setUnilateralError] = useState("");
+  const linkStep = unilateralResult?.steps.find(
+    ({ number }) => number === unilateralStep,
+  );
+  const unilateralStates = useMemo(
+    () =>
+      unilateralPreview && linkStep
+        ? new Map(linkStep.links.map((state) => [state.id, state]))
+        : undefined,
+    [unilateralPreview, linkStep],
+  );
   const [message, setMessage] = useState(
     "Pronto para modelar. Selecione Barra (B) e marque duas extremidades no plano de trabalho.",
   );
@@ -605,7 +626,7 @@ export default function App() {
     dirty = serialized !== saved;
   useEffect(() => {
     try {
-      localStorage.setItem("kstruct.draft.v32", serialized);
+      localStorage.setItem("kstruct.draft.v33", serialized);
     } catch {
       setMessage(
         "Não foi possível guardar o rascunho automático. Salve o projeto em arquivo.",
@@ -624,6 +645,9 @@ export default function App() {
   const invalidateResults = useCallback(() => {
     modelRevision.current++;
     setCaseResults(new Map());
+    setUnilateralResult(null);
+    setUnilateralPreview(false);
+    setUnilateralError("");
     setDisplay("model");
     setPreferredSection(null);
     setMessage(
@@ -908,7 +932,8 @@ export default function App() {
         launchDialog === "selection" ||
         settings ||
         confirmation ||
-        showRunHistory
+        showRunHistory ||
+        showUnilateral
       )
         return;
       if (launchDialog) {
@@ -1292,17 +1317,118 @@ Equilíbrio global verificado. ${outcome.result.panels ? "Consulte os deslocamen
     if (available.length === 1) setRight(true);
     setMessage(diagnostic.action);
   };
+  const runUnilateral = async () => {
+    if (runLock.current) return;
+    const snapshot = current.current;
+    const revision = modelRevision.current;
+    const lock = { stop: false };
+    runLock.current = lock;
+    setActiveRun({ id: null, ready: false, cancelling: false });
+    setUnilateralResult(null);
+    setUnilateralPreview(false);
+    setUnilateralError("");
+    setUnilateralProgress("Preparando trajetória...");
+    let lastRunId: string | undefined;
+    const cancelled = () => lock.stop || modelRevision.current !== revision;
+    try {
+      const calculation = await solveUnilateral(
+        snapshot,
+        async (input, trial) => {
+          const id = uid();
+          setActiveRun({ id, ready: false, cancelling: false });
+          const label = `Passo ${trial.number} · iteração ${trial.iteration}`;
+          setUnilateralProgress(
+            `${label} · fator ${formatUnitValue(trial.factor)}`,
+          );
+          const execution = await executeAnalysis(
+            input.deck,
+            executable,
+            {
+              runId: id,
+              projectName: snapshot.name,
+              caseName: `Unilateral · ${label}`,
+            },
+            () => {
+              setActiveRun((active) =>
+                active?.id === id ? { ...active, ready: true } : active,
+              );
+              if (cancelled()) void cancelAnalysis(id).catch(() => undefined);
+            },
+          );
+          lastRunId = id;
+          setLastLog(execution.log);
+          if (execution.historyError)
+            setUnilateralError(execution.historyError);
+          if (execution.log.summary.status === "cancelled") lock.stop = true;
+          if (
+            !execution.output ||
+            execution.log.summary.status !== "completed"
+          ) {
+            const failure = execution.log.summary.message;
+            const output = `${execution.log.stdout} ${execution.log.stderr}`;
+            if (/singular|zero pivot|zero diagonal/i.test(output))
+              throw new Error(
+                "Mecanismo no ramo atual. O OOFEM encontrou uma matriz singular.",
+              );
+            throw new Error(failure);
+          }
+          return execution.output;
+        },
+        cancelled,
+      );
+      if (modelRevision.current !== revision) {
+        setUnilateralError(
+          "O modelo mudou. Calcule a trajetória na revisão atual.",
+        );
+        return;
+      }
+      const last = calculation.steps.at(-1);
+      const failure = calculation.stop;
+      if (failure && !failure.cancelled && lastRunId)
+        saveDiagnosticContext(lastRunId, snapshot, [
+          {
+            id: "unilateral-interrompido",
+            stage: "solver",
+            severity: "erro",
+            confidence: "confirmado",
+            message: `Passo ${failure.number}, iteração ${failure.iteration}. ${failure.reason}`,
+            action: last
+              ? `O último passo convergido foi o ${last.number}.`
+              : "Nenhum passo convergiu.",
+            objects: [],
+          },
+        ]);
+      setUnilateralResult(calculation);
+      setUnilateralStep(last?.number ?? 0);
+    } catch (e) {
+      if (modelRevision.current === revision)
+        setUnilateralError(e instanceof Error ? e.message : String(e));
+    } finally {
+      runLock.current = null;
+      setActiveRun(null);
+      setUnilateralProgress("");
+    }
+  };
   const cancel = async () => {
     const lock = runLock.current;
-    if (!lock || !activeRun?.ready || activeRun.cancelling) return;
+    if (
+      !lock ||
+      !activeRun ||
+      activeRun.cancelling ||
+      (!showUnilateral && !activeRun.ready)
+    )
+      return;
     lock.stop = true;
     const { id } = activeRun;
     setActiveRun({ ...activeRun, cancelling: true });
-    if (!id) return;
+    if (!id || !activeRun.ready) return;
     try {
       if (await cancelAnalysis(id)) return;
     } catch (e) {
-      if (runLock.current === lock) setMessage(String(e));
+      if (runLock.current === lock) {
+        if (showUnilateral) setUnilateralError(String(e));
+        else setMessage(String(e));
+      }
     }
     setActiveRun((active) =>
       active?.id === id ? { ...active, cancelling: false } : active,
@@ -1753,6 +1879,16 @@ Equilíbrio global verificado. ${outcome.result.panels ? "Consulte os deslocamen
                 <span>Configurar motor</span>
               </button>
               <small>SOLVER NATIVO</small>
+            </div>
+            <div className="ribbon-group">
+              <button
+                className="tool-button"
+                onClick={() => setShowUnilateral(true)}
+                disabled={running}
+              >
+                <GitBranch size={21} />
+                <span>Vínculos unilaterais</span>
+              </button>
             </div>
             {desktop() && (
               <div className="ribbon-group">
@@ -2324,6 +2460,7 @@ Equilíbrio global verificado. ${outcome.result.panels ? "Consulte os deslocamen
                   active={active}
                   onActivate={() => activatePanel(panel)}
                   project={p}
+                  unilateralStates={unilateralStates}
                   showPanelAxes={showPanelAxes}
                   showMemberAxes={showMemberAxes}
                   plane={view.plane}
@@ -2382,6 +2519,7 @@ Equilíbrio global verificado. ${outcome.result.panels ? "Consulte os deslocamen
                 patternId={patternId}
                 theme={theme}
                 project={p}
+                unilateralStates={unilateralStates}
                 showPanelAxes={showPanelAxes}
                 showMemberAxes={showMemberAxes}
                 selection={shownSelection}
@@ -2445,6 +2583,23 @@ Equilíbrio global verificado. ${outcome.result.panels ? "Consulte os deslocamen
                     : "x/L vai da face i (0) à face j (1) do trecho deformável. N positivo em tração. M positivo sagente em barras horizontais orientadas +X."}
               </div>
             )
+          )}
+          {unilateralStates && linkStep && (
+            <div
+              className="diagram-caption unilateral-caption"
+              aria-label="Passo unilateral no modelo"
+            >
+              <span>
+                Passo {linkStep.number} · fator{" "}
+                {formatUnitValue(linkStep.factor)}
+              </span>
+              <button onClick={() => setShowUnilateral(true)}>
+                Ver tabela da trajetória
+              </button>
+              <button onClick={() => setUnilateralPreview(false)}>
+                Ocultar estados
+              </button>
+            </div>
           )}
           {hasPanels ? (
             <SurfacePanelResults
@@ -2737,6 +2892,29 @@ Equilíbrio global verificado. ${outcome.result.panels ? "Consulte os deslocamen
           close={() => setShowCuts(false)}
         />
       )}
+      {showUnilateral && (
+        <UnilateralDialog
+          project={p}
+          edit={edit}
+          result={unilateralResult}
+          selected={unilateralStep}
+          onStep={setUnilateralStep}
+          onPreview={() => {
+            changeTool("select");
+            if (spatial && (layout === "single" || layout === "planes"))
+              setLayout("dual");
+            setUnilateralPreview(true);
+            setShowUnilateral(false);
+          }}
+          onRun={() => void runUnilateral()}
+          onCancel={() => void cancel()}
+          onClose={() => setShowUnilateral(false)}
+          running={running}
+          cancelling={Boolean(activeRun?.cancelling)}
+          progress={unilateralProgress}
+          error={unilateralError}
+        />
+      )}
       {showRunHistory && (
         <RunHistory
           latest={lastLog}
@@ -2763,6 +2941,13 @@ Equilíbrio global verificado. ${outcome.result.panels ? "Consulte os deslocamen
             const problem = edit((project) => {
               project.loadPatterns = definitions.loadPatterns;
               project.analysisCases = definitions.analysisCases;
+              if (
+                project.unilateralPath &&
+                !project.analysisCases.some(
+                  ({ id }) => id === project.unilateralPath!.caseId,
+                )
+              )
+                delete project.unilateralPath;
               project.resultCombinations = definitions.resultCombinations;
               project.resultEnvelopes = definitions.resultEnvelopes;
               if (definitions.combinationProfile)

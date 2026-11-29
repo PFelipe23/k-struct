@@ -41,6 +41,12 @@ import { componentError, positionError } from "./memberPointLoads";
 import { connectionStations } from "./beamMesh";
 import { selectionKey } from "./selection";
 import { foundationConstraintRows, globalFoundationMatrix } from "./foundation";
+import {
+  unilateralAxes,
+  unilateralReferenceErrors,
+  unilateralRigidErrors,
+  type UnilateralBranch,
+} from "./unilateral";
 import { hasSpring, supportBasis, supportDofs, supportsDof } from "./supports";
 import {
   coordinates,
@@ -830,11 +836,40 @@ const sectionCutSchema = z.strictObject({
   retained: z.enum(["negative", "positive"]),
   datum: panelPoint,
 });
-export const projectSchema = z.strictObject({
+const projectV32 = z.strictObject({
   ...projectV31.shape,
   schemaVersion: z.literal(32),
   sectionCuts: z.array(sectionCutSchema).max(100).optional(),
 });
+const unilateralCommon = {
+  id,
+  name: text,
+  nodeId: id,
+  stiffness: finite.positive(),
+  gap: finite.nonnegative(),
+};
+const unilateralLinkSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    ...unilateralCommon,
+    kind: z.literal("stop"),
+    frame: z.enum(["global", "local"]),
+    axis: z.enum(unilateralAxes),
+  }),
+  z.strictObject({ ...unilateralCommon, kind: z.literal("tie"), anchorId: id }),
+]);
+export const projectSchema = projectV32.extend({
+  schemaVersion: z.literal(33),
+  unilateralLinks: z.array(unilateralLinkSchema).max(40).optional(),
+  unilateralPath: z
+    .strictObject({
+      caseId: id,
+      targets: z.array(finite).min(1).max(12),
+      subdivisions: z.number().int().min(1).max(10),
+    })
+    .optional(),
+});
+export type UnilateralLink = z.infer<typeof unilateralLinkSchema>;
+export type UnilateralPath = NonNullable<Project["unilateralPath"]>;
 export type SectionCut = z.infer<typeof sectionCutSchema>;
 export type LoadPanel = z.infer<typeof loadPanelSchema>;
 export type TributaryLoad = z.infer<typeof tributaryLoadSchema>;
@@ -933,7 +968,7 @@ function defaultGuides(): Project["guides"] {
 export function createProject(mode: Project["mode"] = "planar"): Project {
   return {
     format: "kstruct",
-    schemaVersion: 32,
+    schemaVersion: 33,
     meshConnections: [],
     selectionGroups: [],
     id: uid(),
@@ -1442,6 +1477,15 @@ export function parseProject(source: string): Project {
     const old = projectV31.safeParse(value);
     if (old.success) value = { ...old.data, schemaVersion: 32 };
   }
+  if (
+    value &&
+    typeof value === "object" &&
+    "schemaVersion" in value &&
+    value.schemaVersion === 32
+  ) {
+    const old = projectV32.safeParse(value);
+    if (old.success) value = { ...old.data, schemaVersion: 33 };
+  }
   const parsed = projectSchema.safeParse(value);
   if (!parsed.success) {
     const panelFactorIssue = parsed.error.issues.find(
@@ -1514,9 +1558,14 @@ function projectObjectIds(p: Pick<Project, "nodes" | "members" | "slabs">) {
 
 export function referenceErrors(p: Project): string[] {
   const errors: string[] = [];
-  errors.push(...panelModelErrors(p), ...loadPanelErrors(p));
+  errors.push(
+    ...panelModelErrors(p),
+    ...loadPanelErrors(p),
+    ...unilateralReferenceErrors(p),
+  );
   for (const list of [
     p.sectionCuts ?? [],
+    p.unilateralLinks ?? [],
     p.loadPanels ?? [],
     p.surfacePanels ?? [],
     p.nodes,
@@ -1861,9 +1910,16 @@ export function referenceErrors(p: Project): string[] {
   return errors;
 }
 
-export function analysisErrors(p: Project): string[] {
+export function analysisErrors(
+  p: Project,
+  branch?: readonly UnilateralBranch[],
+): string[] {
   const errors = referenceErrors(p);
   if (errors.length) return errors;
+  if (p.unilateralLinks?.length && !branch)
+    return [
+      "Use Análise → Vínculos unilaterais para resolver este modelo por trajetória.",
+    ];
   if (p.surfacePanels?.length) {
     try {
       panelAssembly(p);
@@ -1916,13 +1972,18 @@ export function analysisErrors(p: Project): string[] {
       );
     return errors;
   }
-  return frameAnalysisErrors(p, errors);
+  return frameAnalysisErrors(p, errors, branch);
 }
 
-function frameAnalysisErrors(p: Project, errors: string[]) {
+function frameAnalysisErrors(
+  p: Project,
+  errors: string[],
+  branch?: readonly UnilateralBranch[],
+) {
   const byId = new Map(p.nodes.map((n) => [n.id, n]));
   if (
     !p.members.length &&
+    !branch &&
     !p.diaphragms?.length &&
     !p.nodes.some((n) => n.foundation)
   )
@@ -1968,9 +2029,18 @@ function frameAnalysisErrors(p: Project, errors: string[]) {
     if (pairs.has(key)) errors.push(`${m.name}: barra duplicada.`);
     pairs.add(key);
   }
+  const linkNodes = new Set(
+    branch
+      ? p.unilateralLinks?.flatMap((link) =>
+          link.kind === "stop" ? [link.nodeId] : [link.nodeId, link.anchorId],
+        )
+      : [],
+  );
+  const rigidComponents: Parameters<typeof unilateralRigidErrors>[0] = [];
   const floorNodes = new Set(p.diaphragms?.flatMap((f) => f.nodeIds));
   for (const n of p.nodes) {
-    if (edges.get(n.id)!.size || floorNodes.has(n.id)) continue;
+    if (edges.get(n.id)!.size || floorNodes.has(n.id) || linkNodes.has(n.id))
+      continue;
     const host = p.members.find(
       (m) =>
         interiorParameter(n, byId.get(m.start)!, byId.get(m.end)!) !== null,
@@ -2026,6 +2096,21 @@ function frameAnalysisErrors(p: Project, errors: string[]) {
         if (supportsDof(n, `r${k}`)) constraints.push(row(origin, axis));
       }
     }
+    if (branch) {
+      if (component.length === 1 && linkNodes.has(seed.id)) {
+        const rows =
+          p.mode === "planar"
+            ? [[0, 0, 1]]
+            : [
+                [0, 0, 0, 1, 0, 0],
+                [0, 0, 0, 0, 1, 0],
+                [0, 0, 0, 0, 0, 1],
+              ];
+        constraints.push(...rows);
+      }
+      rigidComponents.push({ nodes: component, span, constraints });
+      continue;
+    }
     const dofs = p.mode === "planar" ? 3 : 6;
     const bearing =
       p.slabJoint?.support === "beam"
@@ -2075,6 +2160,10 @@ function frameAnalysisErrors(p: Project, errors: string[]) {
         `Estrutura ligada a ${seed.name}: apoios insuficientes para impedir movimento de corpo rígido.`,
       );
   }
+  if (branch)
+    errors.push(
+      ...unilateralRigidErrors(rigidComponents, branch, p.mode === "planar"),
+    );
   if (bodies.length) errors.push(...diaphragmStability(p, bodies));
   return [...new Set(errors)];
 }
@@ -2135,6 +2224,12 @@ export function removeSelection(p: Project, selection: SelectedObject[]) {
   p.meshConnections = p.meshConnections.filter(
     (l) => !nodes.has(l.nodeId) && !bars.has(l.memberId),
   );
+  if (p.unilateralLinks)
+    p.unilateralLinks = p.unilateralLinks.filter(
+      (link) =>
+        !nodes.has(link.nodeId) &&
+        (link.kind !== "tie" || !nodes.has(link.anchorId)),
+    );
   remapDiaphragmNodes(p, new Map([...nodes].map((id) => [id, []])));
   p.nodes = p.nodes.filter((n) => !nodes.has(n.id));
   p.slabs = p.slabs.filter((slab) => !slabs.has(slab.id));

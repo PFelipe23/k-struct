@@ -124,6 +124,17 @@ export function planRepair(
     .filter((m) => !changedMember.has(m.id) && !removed.has(m.id))
     .map((m) => ({ ...m }));
   p.nodes = p.nodes.filter((n) => !changedNode.has(n.id));
+  if (p.unilateralLinks)
+    p.unilateralLinks = p.unilateralLinks.map((link) => {
+      const nodeId = changedNode.get(link.nodeId) ?? link.nodeId;
+      return link.kind === "stop"
+        ? { ...link, nodeId }
+        : {
+            ...link,
+            nodeId,
+            anchorId: changedNode.get(link.anchorId) ?? link.anchorId,
+          };
+    });
   const survivingMembers = new Map(p.members.map((m) => [m.id, m]));
   const mappedLinks = new Map<string, Project["meshConnections"][number]>();
   for (const link of p.meshConnections) {

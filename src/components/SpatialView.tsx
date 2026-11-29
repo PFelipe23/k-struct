@@ -54,6 +54,9 @@ import type {
   Selection,
   StructuralNode,
 } from "../domain/model";
+import { resolveUnilateral } from "../domain/unilateral";
+import type { UnilateralState } from "../solver/unilateral";
+import { unilateralLabel } from "./unilateralLabel";
 import type { StructuralResult } from "../solver/oofem";
 import { restrainedDofs, supportBasis } from "../domain/supports";
 import type { Theme } from "../theme";
@@ -103,6 +106,12 @@ function createModelMaterials() {
     }),
     load: new THREE.LineBasicMaterial(),
     deformed: new THREE.LineBasicMaterial(),
+    unilateral: new THREE.LineBasicMaterial(),
+    unilateralActive: new THREE.LineBasicMaterial(),
+    unilateralOpen: new THREE.LineDashedMaterial({
+      dashSize: 0.1,
+      gapSize: 0.05,
+    }),
     axisX: new THREE.LineBasicMaterial({ depthTest: false }),
     axisY: new THREE.LineBasicMaterial({ depthTest: false }),
     axisZ: new THREE.LineBasicMaterial({ depthTest: false }),
@@ -279,6 +288,7 @@ export default function SpatialView({
   showMemberAxes,
   selection,
   result,
+  unilateralStates,
   onSelect,
   onPickLoad,
   onPanel,
@@ -294,12 +304,14 @@ export default function SpatialView({
   showMemberAxes: boolean;
   selection: SelectedObject[];
   result: StructuralResult | null;
+  unilateralStates?: ReadonlyMap<string, UnilateralState>;
   onSelect: (s: Selection, additive: boolean) => void;
   onPanel: (id: string) => void;
   onLoadPanel: (id: string) => void;
   onPickLoad?: (id: string, point: Point3) => void;
 }) {
   const { units } = useUnits();
+  const showLoads = layers.loads && !unilateralStates;
   const container = useRef<HTMLDivElement>(null),
     state = useRef<SceneState | null>(null);
   const loadPanelPick = useRef(onLoadPanel);
@@ -385,6 +397,9 @@ export default function SpatialView({
       materials.selectedMember.color.set(color("--geometry-selected"));
       materials.load.color.set(color("--geometry-load"));
       materials.deformed.color.set(color("--geometry-deformed"));
+      materials.unilateral.color.set(color("--geometry-support"));
+      materials.unilateralActive.color.set(color("--green"));
+      materials.unilateralOpen.color.set(color("--muted"));
       materials.meshStation.color.set(color("--geometry-deformed"));
       materials.node.color.set(color("--scene-node"));
       materials.selectedNode.color.set(color("--geometry-selected"));
@@ -541,7 +556,7 @@ export default function SpatialView({
     );
     const pattern = project.loadPatterns.find(({ id }) => id === patternId);
     const wind =
-      layers.loads && pattern ? patternWind(nodes, project.mode, pattern) : [];
+      showLoads && pattern ? patternWind(nodes, project.mode, pattern) : [];
     const nodalActions = [
       ...(pattern?.nodal ?? []),
       ...wind.flatMap((w) => w.loads),
@@ -568,7 +583,7 @@ export default function SpatialView({
             "force",
           );
     }
-    if (layers.loads)
+    if (showLoads)
       for (const panel of project.loadPanels ?? []) {
         const data = distributeLoadPanel(project, panel);
         for (const region of data.regions) {
@@ -661,7 +676,7 @@ export default function SpatialView({
       }
       let areaLabel = "";
       const action = pattern?.panelActions?.find((a) => a.panelId === panel.id);
-      if (layers.loads && action) {
+      if (showLoads && action) {
         const k = panelEdges.indexOf(action.edge),
           edge = pts[k].clone().lerp(pts[(k + 1) % 4], 0.5);
         if (Object.values(action.traction).some(Boolean))
@@ -760,7 +775,7 @@ export default function SpatialView({
           : s.materials.slab,
       );
       s.model.add(surface);
-      const action = layers.loads
+      const action = showLoads
         ? pattern?.pressure.find((load) => load.slabId === slab.id)
         : undefined;
       let pressureLabel = action?.pz
@@ -920,7 +935,7 @@ export default function SpatialView({
           }
         }
       }
-      const loads = layers.loads
+      const loads = showLoads
         ? (pattern?.uniform.filter((load) => load.memberId === m.id) ?? [])
         : [];
       annotate(
@@ -937,7 +952,7 @@ export default function SpatialView({
         ],
         selectedIds.has(`member:${m.id}`),
       );
-      if (layers.loads) {
+      if (showLoads) {
         const axes = beamAxes(axis.start, axis.end, m.roll, project.mode);
         const temperature = pattern?.thermal?.find((f) => f.memberId === m.id);
         if (temperature && thermalLabel(temperature)) {
@@ -1051,7 +1066,7 @@ export default function SpatialView({
       sphere.position.set(n.x, n.z, -n.y);
       sphere.userData.selection = { kind: "node", id: n.id };
       s.model.add(sphere);
-      const loads = layers.loads
+      const loads = showLoads
         ? nodalActions.filter((load) => load.nodeId === n.id)
         : [];
       const blocked = restrainedDofs(n.restraints);
@@ -1095,15 +1110,51 @@ export default function SpatialView({
         s.model.add(support);
       }
     }
+    for (const link of project.unilateralLinks ?? []) {
+      const end = scenePoint(nodes.get(link.nodeId)!);
+      const start =
+        link.kind === "tie"
+          ? scenePoint(nodes.get(link.anchorId)!)
+          : end
+              .clone()
+              .addScaledVector(
+                scenePoint(
+                  resolveUnilateral(link, nodes, project.mode === "planar")
+                    .axis,
+                ),
+                -0.35,
+              );
+      const state = unilateralStates?.get(link.id);
+      const material = !state
+        ? s.materials.unilateral
+        : state.active
+          ? s.materials.unilateralActive
+          : s.materials.unilateralOpen;
+      const line = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints([start, end]),
+        material,
+      );
+      line.computeLineDistances();
+      s.model.add(line);
+      if (layers.labels || state) {
+        const label = unilateralLabel(link, state, units);
+        const marker = annotate(s.model, start.clone().lerp(end, 0.5), [
+          label,
+        ])!;
+        marker.element.classList.add("unilateral-glyph");
+        if (state) marker.element.dataset.active = String(state.active);
+      }
+    }
     s.render();
   }, [
     project,
     selection,
     result,
     deformationScale,
+    unilateralStates,
     patternId,
     layers.labels,
-    layers.loads,
+    showLoads,
     units,
     layers.mesh,
     showPanelAxes,

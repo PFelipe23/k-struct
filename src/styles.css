@@ -2908,3 +2908,71 @@ button.primary {
 .cut-preview .cut-trace { stroke-width: 4; }
 .cut-preview text { fill: currentColor; font-size: 12px; }
 @media(max-width: 650px) { .section-cuts-dialog .cut-layout { grid-template-columns: 1fr; } }
+
+.unilateral-dialog {
+  width: min(950px, calc(100vw - 24px));
+  color: var(--text);
+}
+
+.unilateral-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  align-items: end;
+  gap: 10px 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+}
+
+.unilateral-fields label {
+  display: grid;
+  gap: 4px;
+}
+
+.unilateral-fields textarea {
+  width: 100%;
+  resize: vertical;
+}
+
+.unilateral-actions,
+.unilateral-caption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.unilateral-table {
+  overflow: auto;
+  max-height: 18rem;
+  margin-block: 10px;
+}
+
+.unilateral-table table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.unilateral-table th,
+.unilateral-table td {
+  border: 1px solid var(--line);
+  padding: 6px 8px;
+}
+
+.unilateral-table thead {
+  background: var(--surface-results);
+}
+
+.unilateral-glyph {
+  color: var(--geometry-support);
+  pointer-events: none;
+}
+
+.unilateral-glyph[data-active="true"] {
+  color: var(--green);
+}
+
+.unilateral-glyph[data-active="false"] {
+  color: var(--muted);
+}

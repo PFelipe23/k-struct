@@ -23,6 +23,7 @@ import {
   coordinates,
   cross,
   distance,
+  dot,
   interpolate,
   beamAxes,
   localComponents,
@@ -66,7 +67,9 @@ import {
   hasSupport,
   supportBasis,
   supportToGlobal,
+  supportToLocal,
 } from "../domain/supports";
+import type { UnilateralBranch } from "../domain/unilateral";
 import { foundationRecords } from "./foundation";
 import { foundationReaction } from "../domain/foundation";
 import { caseThermalFields } from "../domain/thermalLoads";
@@ -108,6 +111,7 @@ export interface AnalysisInput {
   slab?: ReturnType<typeof exportSlab>["slab"];
   floor?: FloorInput;
   panels?: PanelInput;
+  unilateralBranch?: readonly UnilateralBranch[];
 }
 export interface Displacement {
   ux: number;
@@ -162,12 +166,28 @@ const spatialDofs = [
 ] as const;
 const planarDofs = [spatialDofs[0], spatialDofs[2], spatialDofs[4]];
 
-export function exportOofem(project: Project, caseId: string): AnalysisInput {
+export function exportOofem(
+  project: Project,
+  caseId: string,
+  incremental?: { factor: number; branch: readonly UnilateralBranch[] },
+): AnalysisInput {
   const p = projectSchema.parse(project);
-  const errors = analysisErrors(p);
+  const errors = analysisErrors(p, incremental?.branch);
   if (errors.length) throw new Error(errors.join("\n"));
   const analysisCase = p.analysisCases.find((c) => c.id === caseId);
   if (!analysisCase) throw new Error("Caso de análise inexistente.");
+  if (incremental) {
+    analysisCase.factors = analysisCase.factors.map(
+      ({ patternId, factor }) => ({
+        patternId,
+        factor: factor * incremental.factor,
+      }),
+    );
+    if (analysisCase.factors.some(({ factor }) => !Number.isFinite(factor)))
+      throw new Error(
+        "O multiplicador da trajetória gera uma carga fora do intervalo numérico.",
+      );
+  }
   if (p.surfacePanels?.length) {
     const { deck, data } = exportPanels(p, analysisCase);
     return {
@@ -599,6 +619,38 @@ export function exportOofem(project: Project, caseId: string): AnalysisInput {
       );
     }
   }
+  if (incremental) {
+    const attached = new Set(
+      elements.flatMap(({ start, end }) => [start, end]),
+    );
+    for (const node of p.nodes) {
+      const number = nodeNumber(node.id);
+      if (attached.has(number)) continue;
+      explicitDofs.add(number);
+      const values = effectiveLoads.get(number) ?? [];
+      const moment = spatial
+        ? { x: values[3] ?? 0, y: values[4] ?? 0, z: values[5] ?? 0 }
+        : { x: 0, y: values[2] ?? 0, z: 0 };
+      const local = supportToLocal(moment, supportBasis(node.supportFrame));
+      const rotations = dofs.filter(
+        ([dof]) =>
+          dof.startsWith("r") && !node.restraints[dof] && !hasSpring(node, dof),
+      );
+      if (
+        rotations.some(
+          ([dof]) =>
+            Math.abs(local[dof[1] as keyof Point3]) > 1e-10 * length(moment),
+        )
+      )
+        throw new Error(
+          `${node.name}: momento aplicado a uma rotação sem barra, mola ou apoio.`,
+        );
+      if (rotations.length)
+        bcs.push(
+          `BoundaryCondition ${bcs.length + 1} loadTimeFunction 1 dofs ${rotations.length} ${rotations.map(([, dof]) => dof).join(" ")} values ${rotations.length} ${rotations.map(() => "0").join(" ")} set ${set(`nodes 1 ${number}`)}`,
+        );
+    }
+  }
   const floors = floorConstraints(
     p,
     nodes,
@@ -631,8 +683,23 @@ export function exportOofem(project: Project, caseId: string): AnalysisInput {
       );
     }
   }
-  const hasGroundSprings = groundSprings.length > 0;
+  const hasGroundSprings =
+    groundSprings.length > 0 ||
+    (incremental?.branch ?? []).some(({ link }) => link.kind === "stop");
   springs.push(...groundSprings);
+  const components = (force: Point3) =>
+    spatial ? [force.x, force.y, force.z, 0, 0, 0] : [force.x, force.z, 0];
+  for (const { link, axis, sign } of incremental?.branch ?? []) {
+    const number = elements.length + springs.length + 1;
+    const j = nodeNumber(link.nodeId);
+    const i = link.kind === "tie" ? nodeNumber(link.anchorId) : ground;
+    springs.push(
+      `Spring ${number} nodes 2 ${i} ${j} crossSect 1 mode ${spatial ? 4 : 2} k ${link.stiffness} orientation 3 ${axis.x} ${axis.y} ${axis.z}`,
+    );
+    const force = scale(axis, sign * link.stiffness * link.gap);
+    addNodalLoad(j, components(force));
+    if (link.kind === "tie") addNodalLoad(i, components(scale(force, -1)));
+  }
   if (hasGroundSprings) {
     const zeros = dofs.map(() => 0).join(" ");
     bcs.push(
@@ -730,6 +797,7 @@ export function exportOofem(project: Project, caseId: string): AnalysisInput {
     project: p,
     caseId,
     memberIntensities,
+    ...(incremental ? { unilateralBranch: incremental.branch } : {}),
     ...(floor ? { floor: floor.data } : {}),
   };
 }
@@ -1041,10 +1109,22 @@ export function parseOofemOutput(
       });
     } else reactions.push(result);
   }
+  const stopReactions = (input.unilateralBranch ?? []).flatMap(
+    ({ link, axis, sign }) => {
+      if (link.kind === "tie") return [];
+      const { ux, uy, uz } = d.get(modelNumbers.get(link.nodeId)!)!;
+      const amount =
+        link.stiffness * (dot({ x: ux, y: uy, z: uz }, axis) - sign * link.gap);
+      const force = scale(axis, -amount);
+      return [
+        { ...nodalLoad(link.nodeId), fx: force.x, fy: force.y, fz: force.z },
+      ];
+    },
+  );
   checkEquilibrium(
     input.project,
     input.caseId,
-    reactions,
+    [...reactions, ...stopReactions],
     printedLocalReactions,
     floor?.stations,
   );

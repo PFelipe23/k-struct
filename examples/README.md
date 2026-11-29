@@ -31,3 +31,7 @@ Abra o modelo e clique em **Analisar**. Em **Resultados dos painéis espaciais**
 ## Pórtico com painel de carga
 
 Abra o exemplo e clique em **PC1 · Painel de carga**. O painel mede 6 × 4 m e aplica −5 kN/m² em Z. Em **Duas direções**, V1 e V3 recebem −40 kN cada, e V2 e V4 recebem −20 kN cada. Expanda **Cargas lineares por trecho** para consultar os valores ao longo das vigas. Em **Uma direção · vão AD**, V1 e V3 passam a receber −60 kN cada. Aplique e clique em **Analisar** para conferir os +30 kN em cada um dos quatro apoios. [Projeto](portico-painel-de-carga.kstruct.json) · [Referência analítica](../docs/VALIDATION.md#ks-47--distribuição-de-cargas-de-painel-às-vigas)
+
+## Vínculos unilaterais
+
+Abra o [batente com folga](batente-com-folga.kstruct.json) ou o [tirante com folga](tirante-com-folga.kstruct.json) no KStruct desktop. Em **Análise → Vínculos unilaterais**, clique em **Calcular trajetória**. Os modelos já incluem a mola bilateral, o caso de referência de 1 kN e os cinco níveis de carga. No passo 2, confira o deslocamento relativo de 4 mm em módulo, o vínculo ativo com 6 kN e a mola bilateral com 4 kN. Selecione o passo 3 para verificar a reabertura e clique em **Ver passo no modelo**. [Benchmarks, sinais e tolerâncias](../docs/VALIDATION.md#ks-63--vínculos-unilaterais)
