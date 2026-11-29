@@ -63,6 +63,7 @@ import {
   parseProject,
   removeSelection,
   serializeProject,
+  sameAnalysisModel,
   uid,
   type Project,
   type LoadPanel,
@@ -146,6 +147,7 @@ import RunHistory from "./components/RunHistory";
 import LoadDefinitions, {
   type LoadDefinitionsPage,
 } from "./components/LoadDefinitions";
+import MassSourcesDialog from "./components/MassSourcesDialog";
 import { version } from "../package.json";
 import {
   prepareMemberDiagram,
@@ -184,6 +186,7 @@ const initialPlanes = (levelId = ""): Record<PlanePanel, PlaneChoice> => ({
 const initial = () => {
   try {
     const cached =
+      localStorage.getItem("kstruct.draft.v33") ??
       localStorage.getItem("kstruct.draft.v32") ??
       localStorage.getItem("kstruct.draft.v31") ??
       localStorage.getItem("kstruct.draft.v30") ??
@@ -222,13 +225,6 @@ const initial = () => {
   }
   return createProject();
 };
-function sameAnalysisModel(a: Project, b: Project) {
-  return (
-    !!(a.sectionCuts || b.sectionCuts) &&
-    JSON.stringify({ ...a, sectionCuts: undefined }) ===
-      JSON.stringify({ ...b, sectionCuts: undefined })
-  );
-}
 export default function App() {
   const { units } = useUnits();
   const [showCuts, setShowCuts] = useState(false);
@@ -594,6 +590,7 @@ export default function App() {
   const [loadEditor, setLoadEditor] = useState<LoadDefinitionsPage | null>(
     null,
   );
+  const [showMassSources, setShowMassSources] = useState(false);
   const [confirmation, setConfirmation] = useState<{
     label: string;
     action: () => void;
@@ -605,7 +602,7 @@ export default function App() {
     dirty = serialized !== saved;
   useEffect(() => {
     try {
-      localStorage.setItem("kstruct.draft.v32", serialized);
+      localStorage.setItem("kstruct.draft.v33", serialized);
     } catch {
       setMessage(
         "Não foi possível guardar o rascunho automático. Salve o projeto em arquivo.",
@@ -1720,6 +1717,12 @@ Equilíbrio global verificado. ${outcome.result.panels ? "Consulte os deslocamen
               </button>
             </div>
             <div className="ribbon-group">
+              <button className="tool-button" onClick={() => setShowMassSources(true)}>
+                <Layers3 size={21} />
+                <span>Fontes de massa</span>
+              </button>
+            </div>
+            <div className="ribbon-group">
               <button
                 className="tool-button"
                 onClick={() =>
@@ -2787,6 +2790,13 @@ Equilíbrio global verificado. ${outcome.result.panels ? "Consulte os deslocamen
             setMessage("Definições de carga aplicadas.");
             return null;
           }}
+        />
+      )}
+      {showMassSources && (
+        <MassSourcesDialog
+          project={p}
+          onClose={() => setShowMassSources(false)}
+          onApply={(sources) => edit((project) => { project.massSources = sources; })}
         />
       )}
       {launchDialog === "diaphragms" && (

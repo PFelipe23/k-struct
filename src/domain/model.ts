@@ -830,11 +830,68 @@ const sectionCutSchema = z.strictObject({
   retained: z.enum(["negative", "positive"]),
   datum: panelPoint,
 });
-export const projectSchema = z.strictObject({
+const massSourceSchema = z.strictObject({
+  id,
+  name: text,
+  gravity: finite.positive(),
+  gravityAxis: z.enum(["X", "Y", "Z"]),
+  gravityDirection: z.enum(["+", "-"]),
+  includeMemberDensity: flag,
+  includeSlabDensity: flag,
+  includeSurfaceDensity: flag,
+  nodalMasses: z
+    .array(
+      z.strictObject({
+        nodeId: id,
+        massX: finite.nonnegative(),
+        massY: finite.nonnegative(),
+        massZ: finite.nonnegative(),
+      }),
+    )
+    .max(patternLoadLimit),
+  patternFactors: z
+    .array(z.strictObject({ patternId: id, factor: finite }))
+    .max(100),
+});
+const projectV32 = z.strictObject({
   ...projectV31.shape,
   schemaVersion: z.literal(32),
   sectionCuts: z.array(sectionCutSchema).max(100).optional(),
 });
+const projectV33 = projectV32
+  .extend({
+    schemaVersion: z.literal(33),
+    massSources: z.array(massSourceSchema).max(100).optional(),
+  })
+  .superRefine((project, context) => {
+    const ids = new Set<string>(), names = new Set<string>();
+    for (const [index, source] of (project.massSources ?? []).entries()) {
+      const normalizedName = source.name.trim().toLocaleLowerCase("pt-BR");
+      if (ids.has(source.id))
+        context.addIssue({ code: "custom", path: ["massSources", index, "id"], message: "ID de fonte de massa repetido." });
+      if (names.has(normalizedName))
+        context.addIssue({ code: "custom", path: ["massSources", index, "name"], message: "Já existe uma fonte de massa com esse nome." });
+      ids.add(source.id); names.add(normalizedName);
+      const nodeIds = new Set<string>();
+      for (const [entryIndex, entry] of source.nodalMasses.entries()) {
+        if (!project.nodes.some((node) => node.id === entry.nodeId))
+          context.addIssue({ code: "custom", path: ["massSources", index, "nodalMasses", entryIndex, "nodeId"], message: "Nó de massa inexistente." });
+        if (nodeIds.has(entry.nodeId))
+          context.addIssue({ code: "custom", path: ["massSources", index, "nodalMasses", entryIndex, "nodeId"], message: "Nó repetido na fonte de massa." });
+        nodeIds.add(entry.nodeId);
+      }
+      const patternIds = new Set<string>();
+      for (const [factorIndex, factor] of source.patternFactors.entries()) {
+        if (!project.loadPatterns.some((pattern) => pattern.id === factor.patternId))
+          context.addIssue({ code: "custom", path: ["massSources", index, "patternFactors", factorIndex, "patternId"], message: "Padrão de carga inexistente." });
+        if (patternIds.has(factor.patternId))
+          context.addIssue({ code: "custom", path: ["massSources", index, "patternFactors", factorIndex, "patternId"], message: "Padrão repetido na fonte de massa." });
+        patternIds.add(factor.patternId);
+      }
+    }
+  });
+export const projectSchema = projectV33;
+export type MassSource = z.infer<typeof massSourceSchema>;
 export type SectionCut = z.infer<typeof sectionCutSchema>;
 export type LoadPanel = z.infer<typeof loadPanelSchema>;
 export type TributaryLoad = z.infer<typeof tributaryLoadSchema>;
@@ -867,6 +924,11 @@ export const defaultElasticProperties = {
   alpha: 0,
 } as const;
 export type Project = z.infer<typeof projectSchema>;
+export function sameAnalysisModel(a: Project, b: Project) {
+  const { sectionCuts: _cutsA, massSources: _sourcesA, ...modelA } = a;
+  const { sectionCuts: _cutsB, massSources: _sourcesB, ...modelB } = b;
+  return JSON.stringify(modelA) === JSON.stringify(modelB);
+}
 export type AnalysisCase = Project["analysisCases"][number];
 export type ResultCombination = Project["resultCombinations"][number];
 export type ResultEnvelope = Project["resultEnvelopes"][number];
@@ -933,7 +995,7 @@ function defaultGuides(): Project["guides"] {
 export function createProject(mode: Project["mode"] = "planar"): Project {
   return {
     format: "kstruct",
-    schemaVersion: 32,
+    schemaVersion: 33,
     meshConnections: [],
     selectionGroups: [],
     id: uid(),
@@ -1441,6 +1503,16 @@ export function parseProject(source: string): Project {
   ) {
     const old = projectV31.safeParse(value);
     if (old.success) value = { ...old.data, schemaVersion: 32 };
+  }
+  if (
+    value &&
+    typeof value === "object" &&
+    "schemaVersion" in value &&
+    value.schemaVersion === 32
+  ) {
+    const old = projectV32.safeParse(value);
+    if (old.success)
+      value = { ...old.data, schemaVersion: 33 };
   }
   const parsed = projectSchema.safeParse(value);
   if (!parsed.success) {
