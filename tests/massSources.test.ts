@@ -104,6 +104,20 @@ describe("fontes de massa", () => {
     expect(inventory.levels.map(({ mass }) => mass.z)).toEqual([50, 0, 0]);
   });
 
+  it("diagnostica peso próprio que passa a sustentar ao inverter o fator", () => {
+    const project = beamExample();
+    project.loadPatterns[0].uniform = [];
+    project.loadPatterns[0].selfWeight.enabled = true;
+    const source = emptyMassSource(project);
+    source.includeMemberDensity = false;
+    source.includeSlabDensity = false;
+    source.includeSurfaceDensity = false;
+    source.patternFactors = [{ patternId: "G", factor: -1 }];
+    const inventory = massSourceInventory(project, source);
+    expect(inventory.total).toEqual({ x: 0, y: 0, z: 0 });
+    expect(inventory.warnings.join(" ")).toMatch(/atua contra a gravidade/);
+  });
+
   it("preserva a resultante da carga tributária sem atribuir massa ao painel", () => {
     const project = parseProject(readFileSync("examples/portico-painel-de-carga.kstruct.json", "utf8"));
     const source = emptyMassSource(project);

@@ -217,7 +217,7 @@ export function massSourceInventory(
       for (const entry of repeated.values())
         warnings.push(`${patternName} · peso próprio automático reutiliza densidades já incluídas: ${entry.objectName} (${entry.objectId}). Confira a contribuição repetida.`);
       for (const item of auto.members) {
-        const amount = scalarMass(item[`total${source.gravityAxis}` as "totalX" | "totalY" | "totalZ"], source);
+        const amount = scalarMass(item[`total${source.gravityAxis}` as "totalX" | "totalY" | "totalZ"] * factor.factor, source);
         if (amount === null) warnings.push(`${patternName} · peso próprio de ${item.memberName} atua contra a gravidade da fonte.`);
         else {
           const member = project.members.find((candidate) => candidate.id === item.memberId)!;
@@ -228,11 +228,11 @@ export function massSourceInventory(
             origin: "padrão",
             objectId: item.memberId,
             objectName: item.memberName,
-          }, vector(amount * factor.factor), line.start.z, line.end.z));
+          }, vector(amount), line.start.z, line.end.z));
         }
       }
       for (const item of auto.slabs) {
-        const amount = scalarMass(item.totalZ, source),
+        const amount = scalarMass(item.totalZ * factor.factor, source),
           slab = project.slabs.find((candidate) => candidate.id === item.slabId),
           level = slab && project.guides.z.find((candidate) => candidate.id === slab.levelId);
         if (amount === null) warnings.push(`${patternName} · peso próprio de ${item.slabName} atua contra a gravidade da fonte.`);
@@ -242,10 +242,10 @@ export function massSourceInventory(
           origin: "padrão",
           objectId: item.slabId,
           objectName: item.slabName,
-        }, vector(amount * factor.factor), level.position));
+        }, vector(amount), level.position));
       }
       for (const item of auto.panels) {
-        const total = item.total[axis], amount = scalarMass(total, source),
+        const total = item.total[axis] * factor.factor, amount = scalarMass(total, source),
           panel = project.surfacePanels?.find((candidate) => candidate.id === item.id);
         if (amount === null) warnings.push(`${patternName} · peso próprio de ${item.name} atua contra a gravidade da fonte.`);
         else if (panel) {
@@ -256,7 +256,7 @@ export function massSourceInventory(
             origin: "padrão",
             objectId: item.id,
             objectName: item.name,
-          }, vector(amount * factor.factor), z));
+          }, vector(amount), z));
         }
       }
     }
