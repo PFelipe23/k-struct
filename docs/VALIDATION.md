@@ -802,7 +802,7 @@ A recuperação de cortante por equilíbrio do tensor fletor também pode ser co
 
 ## Fontes de massa (KS-53)
 
-Validação local em 29/11/2026: `npm run check` aprovou 282 testes e ignorou 161 dependentes do OOFEM; `npm run build` concluiu. Os dois cenários dedicados de `tests/e2e/mass-sources.spec.ts` foram reportados como aprovados pelo Playwright (cadastro/salvamento/reabertura e cancelamento). O processo permaneceu aberto após os resultados, portanto o encerramento do runner ainda precisa de diagnóstico. A suíte geral anterior registrou falhas em 19 cenários existentes; sem comparação com a base, a origem dessas falhas não está determinada.
+Validação local em 29/11/2026: `npm run check` aprovou 282 testes e ignorou 161 dependentes do OOFEM; `npm run build` concluiu. A execução dedicada de `tests/e2e/mass-sources.spec.ts` concluiu com `2 passed` e código de saída 0 (duas fontes, salvar/reabrir e cancelamento). Foi necessário executar com acesso ao Chromium instalado no Windows, em porta isolada. O teste de materiais também passou isoladamente. A suíte geral anterior registrou falhas em 19 cenários existentes; a origem de todas essas falhas ainda não está determinada.
 
 - O exemplo numérico confere `ρ·A·L = 2.500·0,020·4 = 200 kg`, acrescenta 50 kg nodais e converte 981 N em 100 kg para `g = 9,81 m/s²`, totalizando 350 kg por direção translacional.
 - A massa de barras é distribuída por pavimento proporcionalmente ao comprimento em cada faixa de elevação; um teste compara a barra inteira e a mesma barra subdividida.
