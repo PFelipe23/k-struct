@@ -811,3 +811,6 @@ Validação local em 29/11/2026: `npm run check` aprovou 282 testes e ignorou 16
 - Execute `npm run check`, `npm run build` e, após mudanças de interface, `npm run test:e2e`. Registre os resultados do solver e os casos ignorados sem `OOFEM_BIN`.
 
 A suíte KS-53 também verifica fator fracionário, pavimentos sem massa, conversão da resultante de carga tributária (equivalente à carga distribuída às vigas), painel de carga sem contribuição própria, múltiplas fontes persistidas e preservação da revisão da análise estática ao editar apenas fontes.
+
+Ensaio OOFEM 3.0 executado em 29/11: a viga biapoiada de 6 m, sob −10 kN/m, manteve exatamente as mesmas reações e deslocamentos antes/depois do cadastro de uma fonte. A soma das reações verticais foi +60.000 N, conferida por equilíbrio. O ensaio condicional está em tests/massSources.test.ts; sua execução com OOFEM_BIN e a pasta lib do runtime no PATH aprovou os 7 testes da fonte de massa.
+

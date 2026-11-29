@@ -1,10 +1,22 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { exportOofem } from "../src/solver/oofem";
+import { exportOofem, parseOofemOutput } from "../src/solver/oofem";
+import { runDeck } from "./fixtures/solve-oofem";
 import { beamExample, parseProject, sameAnalysisModel, serializeProject } from "../src/domain/model";
 import { emptyMassSource, massSourceErrors, massSourceInventory } from "../src/domain/massSources";
 
 describe("fontes de massa", () => {
+  it.skipIf(!process.env.OOFEM_BIN)("preserva reações e deslocamentos estáticos no OOFEM ao criar uma fonte", () => {
+    const project = beamExample();
+    const before = exportOofem(project, "EL");
+    const original = parseOofemOutput(runDeck(before.deck, process.env.OOFEM_BIN!), before);
+    project.massSources = [emptyMassSource(project)];
+    const after = exportOofem(project, "EL");
+    const result = parseOofemOutput(runDeck(after.deck, process.env.OOFEM_BIN!), after);
+    expect(result.reactions).toEqual(original.reactions);
+    expect(result.displacements).toEqual(original.displacements);
+    expect(result.reactions.reduce((sum, reaction) => sum + reaction.fz, 0)).toBeCloseTo(60000, 4);
+  });
   it("fecha 350 kg entre densidade, massa nodal e carga gravitacional", () => {
     const project = beamExample();
     project.nodes.find((node) => node.id === "B")!.x = 4;
