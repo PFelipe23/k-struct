@@ -33,7 +33,11 @@ function mid(p: Project) {
 
 it("migra v20 preservando o modelo, valida o padrão e limpa referências ao apagar", () => {
   const p = thermalBeam();
-  expect(parseProject(JSON.stringify({ ...p, schemaVersion: 20 }))).toEqual(p);
+  expect(
+    parseProject(
+      JSON.stringify({ ...p, schemaVersion: 20, dxfReferences: undefined }),
+    ),
+  ).toEqual(p);
   const f = { memberId: "V1", uniform: 20, deltaY: 0, deltaZ: 10 };
   setThermalField(p.loadPatterns[0], f);
   expect(parseProject(serializeProject(p))).toEqual(p);
@@ -164,7 +168,7 @@ it("migra um arquivo v21 com vento e conserva as duas ações no formato v22", (
   const column = windColumn();
   column.loadPatterns[0].wind = [structuredClone(facade)];
   const migrated = parseProject(
-    JSON.stringify({ ...column, schemaVersion: 21 }),
+    JSON.stringify({ ...column, schemaVersion: 21, dxfReferences: undefined }),
   );
   expect(migrated).toEqual(column);
   setThermalField(migrated.loadPatterns[0], {

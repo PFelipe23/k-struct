@@ -2908,3 +2908,48 @@ button.primary {
 .cut-preview .cut-trace { stroke-width: 4; }
 .cut-preview text { fill: currentColor; font-size: 12px; }
 @media(max-width: 650px) { .section-cuts-dialog .cut-layout { grid-template-columns: 1fr; } }
+
+.dxf-dialog {
+  width: min(58rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  overflow: auto;
+  padding: 1rem 1.25rem;
+  color: var(--text);
+  background: var(--surface-dialog);
+  border: 1px solid var(--line);
+  border-radius: 0.65rem;
+}
+
+.dxf-dialog::backdrop { background: var(--overlay); }
+.dxf-dialog h2 { margin-top: 0; }
+.dxf-dialog :is(p, details, fieldset) { margin-block: 0.65rem; }
+.dxf-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 0.65rem; }
+.dxf-fields label { display: grid; gap: 0.25rem; min-width: 0; }
+.dxf-fields select { min-width: 0; }
+.dxf-layers, .dxf-controls, .dxf-dialog .modal-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+}
+.dxf-layers { max-height: 7rem; overflow: auto; }
+.dxf-preview {
+  display: block;
+  width: 100%;
+  max-height: 230px;
+  background: var(--surface-view);
+  margin-block: 0.5rem;
+}
+.dxf-preview line {
+  stroke: var(--geometry-load);
+  stroke-width: 3;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+.dxf-preview .dxf-selected { stroke: var(--geometry-selected); stroke-width: 5; }
+.dxf-preview .dxf-origin { stroke: var(--geometry-member); opacity: 0.45; fill: none; }
+.dxf-preview circle { fill: var(--geometry-support); pointer-events: none; }
+.dxf-overlay { pointer-events: none; fill: none; stroke: var(--geometry-load); stroke-width: 1.5; stroke-dasharray: 5 3; }
+.dxf-segments { max-height: 12rem; overflow: auto; margin-block: 0.5rem; }
+.dxf-segments table { width: 100%; border-collapse: collapse; text-align: left; }
+.dxf-segments :is(th, td) { padding: 0.3rem 0.5rem; border-bottom: 1px solid var(--line); }

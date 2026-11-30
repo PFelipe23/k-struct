@@ -31,3 +31,12 @@ Abra o modelo e clique em **Analisar**. Em **Resultados dos painéis espaciais**
 ## Pórtico com painel de carga
 
 Abra o exemplo e clique em **PC1 · Painel de carga**. O painel mede 6 × 4 m e aplica −5 kN/m² em Z. Em **Duas direções**, V1 e V3 recebem −40 kN cada, e V2 e V4 recebem −20 kN cada. Expanda **Cargas lineares por trecho** para consultar os valores ao longo das vigas. Em **Uma direção · vão AD**, V1 e V3 passam a receber −60 kN cada. Aplique e clique em **Analisar** para conferir os +30 kN em cada um dos quatro apoios. [Projeto](portico-painel-de-carga.kstruct.json) · [Referência analítica](../docs/VALIDATION.md#ks-47--distribuição-de-cargas-de-painel-às-vigas)
+
+## Referência DXF
+
+1. Em um projeto espacial, abra **Modelo → Referência DXF** e escolha [referencia-mm.dxf](referencia-mm.dxf). O DXF declara milímetros. A prévia começa na origem de desenho (100000, 200000) e traz `OCULTA` desligada. O relatório lista `ARC`, `INSERT` e o trecho curvo de uma polilinha.
+2. Escolha **XY**, o pavimento de destino e **Rotação** de 90°. Em **Medir entre pontos**, escolha as pontas i e j do primeiro segmento de `VIGAS`. A distância é 4 m e a ponta j fica em (0, 4) m a partir da origem de destino.
+3. Use **Aplicar referência** para guardar somente a máscara, ou marque os trechos desejados e use **Converter selecionados** para lançar as barras. O projeto salvo já inclui a referência. Na vista de lançamento, use **Enquadrar modelo** se o desenho ficar fora da área visível.
+4. Importe [referencia-sem-unidade.dxf](referencia-sem-unidade.dxf) e selecione `m` para testar a escolha obrigatória de unidade. Seu único segmento mede 4 m com essa unidade.
+
+Os dois arquivos foram criados para este repositório e seguem a licença MIT do projeto.

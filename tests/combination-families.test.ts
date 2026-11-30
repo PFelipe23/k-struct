@@ -137,7 +137,7 @@ describe("famílias ELU e ELS com coeficientes ilustrativos", () => {
   });
   it("salva, regenera, protege edições, preserva IDs e mantém referências dos envelopes", () => {
     const { p, profile, preview } = setup();
-    const legacy = { ...p, schemaVersion: 22 };
+    const legacy = { ...p, schemaVersion: 22, dxfReferences: undefined };
     expect(parseProject(JSON.stringify(legacy))).toEqual(p);
     const rows = preview();
     rows[0].name = "Dimensionamento revisado";

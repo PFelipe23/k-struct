@@ -38,7 +38,7 @@ const inclined: Basis = [
 
 it("preserva a v28 sem modificadores e identifica fatores incompatíveis pelo nome", () => {
   const p = cantileverPanel(),
-    source = { ...p, schemaVersion: 28 };
+    source = { ...p, schemaVersion: 28, dxfReferences: undefined };
   const migrated = parseProject(JSON.stringify(source));
   expect(migrated).toEqual(p);
   const deck = exportOofem(migrated, "EL").deck;

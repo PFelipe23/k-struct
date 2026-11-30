@@ -157,7 +157,11 @@ it("separa aviso de ângulo, distorção e malha degenerada, identifica o elemen
 it("mantém v25 e a seleção dos graus no retângulo refinado junto à borda", () => {
   const p = slabBenchmarkProject(),
     s = p.slabs[0];
-  expect(parseProject(JSON.stringify({ ...p, schemaVersion: 25 }))).toEqual(p);
+  expect(
+    parseProject(
+      JSON.stringify({ ...p, schemaVersion: 25, dxfReferences: undefined }),
+    ),
+  ).toEqual(p);
   s.sizing = { target: 1, edges: [{ edgeId: "xMin", size: 0.25 }] };
   const mesh = meshSlab(s, 3);
   expect(mesh.edges.xMin).toHaveLength(13);

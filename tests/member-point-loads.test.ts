@@ -32,6 +32,7 @@ describe("KS-29 · ações concentradas em barras", () => {
         JSON.stringify({
           ...p,
           schemaVersion: 16,
+          dxfReferences: undefined,
           loadPatterns: legacyPatterns(p),
         }),
       ),

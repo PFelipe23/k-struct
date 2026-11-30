@@ -15,10 +15,15 @@ describe("KS-27 · vínculos do pavimento", () => {
     p.selectionGroups = [
       { id: "g", name: "Piso", objects: [{ kind: "node", id: "C" }] },
     ];
-    const old = { ...p, schemaVersion: 14, loadPatterns: legacyPatterns(p) };
+    const old = {
+      ...p,
+      schemaVersion: 14,
+      dxfReferences: undefined,
+      loadPatterns: legacyPatterns(p),
+    };
     delete old.diaphragms;
     const migrated = parseProject(JSON.stringify(old));
-    expect(migrated.schemaVersion).toBe(32);
+    expect(migrated.schemaVersion).toBe(33);
     expect(migrated.nodes).toEqual(p.nodes);
     expect(migrated.selectionGroups).toEqual(p.selectionGroups);
     expect(migrated.diaphragms).toBeUndefined();

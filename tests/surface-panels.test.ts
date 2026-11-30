@@ -37,9 +37,11 @@ it("migra a v27, conserva IDs, material, orientação e ações por padrão", ()
   const p = foldedPanels();
   expect(parseProject(serializeProject(p))).toEqual(p);
   const old = createProject("spatial");
-  expect(parseProject(JSON.stringify({ ...old, schemaVersion: 27 }))).toEqual(
-    old,
-  );
+  expect(
+    parseProject(
+      JSON.stringify({ ...old, schemaVersion: 27, dxfReferences: undefined }),
+    ),
+  ).toEqual(old);
   const m = panelAssembly(p);
   expect(m.shared).toHaveLength(5);
   expect(m.nodes).toHaveLength(2 * 9 * 5 - 5);

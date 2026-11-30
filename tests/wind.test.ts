@@ -16,9 +16,11 @@ describe("faixas de vento", () => {
   it("migra v20 sem alterar cargas e IDs e remove a faixa ao excluir seu nó", () => {
     const p = windColumn();
     p.loadPatterns[0].nodal = [{ ...nodalLoad("A"), fx: 35 }];
-    expect(parseProject(JSON.stringify({ ...p, schemaVersion: 20 }))).toEqual(
-      p,
-    );
+    expect(
+      parseProject(
+        JSON.stringify({ ...p, schemaVersion: 20, dxfReferences: undefined }),
+      ),
+    ).toEqual(p);
     p.loadPatterns[0].wind = [facade];
     expect(parseProject(serializeProject(p))).toEqual(p);
     removeSelection(p, [{ kind: "node", id: "B" }]);

@@ -36,7 +36,9 @@ it("migra a pressão uniforme da v29 e rejeita campos incompatíveis", () => {
   delete action.distribution;
   action.pressure = 1200;
   const input = exportOofem(old, "EL");
-  const migrated = parseProject(JSON.stringify({ ...old, schemaVersion: 29 }));
+  const migrated = parseProject(
+    JSON.stringify({ ...old, schemaVersion: 29, dxfReferences: undefined }),
+  );
   expect(exportOofem(migrated, "EL").deck).toBe(input.deck);
   expect(parseProject(serializeProject(wall()))).toEqual(wall());
   // A fully dry top, triangular middle and constant-pressure bottom in one cell.

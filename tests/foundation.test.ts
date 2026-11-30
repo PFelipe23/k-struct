@@ -97,6 +97,7 @@ describe("KS-26 · fundações acopladas", () => {
         JSON.stringify({
           ...existing,
           schemaVersion: 15,
+          dxfReferences: undefined,
           loadPatterns: legacyPatterns(existing),
         }),
       ),

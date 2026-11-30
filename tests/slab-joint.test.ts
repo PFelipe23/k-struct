@@ -19,7 +19,13 @@ it("preserva lados, viga, rigidez e migração do painel isolado", () => {
   legacy.slabs = [p.slabs[0]];
   legacy.materials = p.materials;
   expect(
-    parseProject(JSON.stringify({ ...legacy, schemaVersion: 26 })),
+    parseProject(
+      JSON.stringify({
+        ...legacy,
+        schemaVersion: 26,
+        dxfReferences: undefined,
+      }),
+    ),
   ).toEqual(legacy);
   removeSelection(p, [{ kind: "member", id: p.members[0].id }]);
   expect(p.slabJoint?.support).toBe("none");

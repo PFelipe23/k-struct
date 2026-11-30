@@ -72,7 +72,11 @@ function near(v: Point3, expected: Point3, eps: number) {
 it("conserva os cortes, migra v31, atualiza a interseção física e distingue vazio, tangência e interface", () => {
   const p = beamExample(),
     c = at(1);
-  expect(parseProject(JSON.stringify({ ...p, schemaVersion: 31 }))).toEqual(p);
+  expect(
+    parseProject(
+      JSON.stringify({ ...p, schemaVersion: 31, dxfReferences: undefined }),
+    ),
+  ).toEqual(p);
   p.sectionCuts = [c];
   const q = parseProject(serializeProject(p));
   expect(q.sectionCuts).toEqual([c]);

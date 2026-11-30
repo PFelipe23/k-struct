@@ -26,6 +26,7 @@ describe("Excentricidades e trechos rígidos", () => {
         JSON.stringify({
           ...p,
           schemaVersion: 11,
+          dxfReferences: undefined,
           loadPatterns: legacyPatterns(p),
         }),
       ),

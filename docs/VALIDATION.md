@@ -799,3 +799,11 @@ OOFEM 3.0, revisão `214b161`. Os ensaios em `tests/section-cuts.test.ts` usam a
 A consulta bloqueia o total em coincidências físicas, em decomposições indeterminadas ou com parcela elementar ausente. Os testes cobrem a reabertura do corte salvo, reavaliação da geometria, tolerância em arestas internas, ponto tangente e corte vazio. O teste de interface usa uma saída de viga capturada do OOFEM.
 
 A recuperação de cortante por equilíbrio do tensor fletor também pode ser consultada no [código do DKT do OOFEM 3.0](https://github.com/oofem/oofem/blob/214b161ed3acb471f2d0104b004c37fd73bafaa2/src/sm/Elements/Plates/dkt.C).
+
+## KS-73 — Importação e conversão de referência DXF
+
+`tests/dxf.test.ts` verifica diagnóstico de arquivos incompatíveis, leitura de unidades, camada desligada, polilinha com arco e transformação em XY. A linha de (100000, 200000) a (104000, 200000) em milímetros tem 4 m. Com origem na primeira ponta e giro de +90°, a segunda ponta chega a (0, 4) m. O teste confere reuso de nós dentro de 10⁻⁶ m, a barra invertida já existente, os IDs i/j, o isolamento dos segmentos não escolhidos e a igualdade do deck OOFEM com a máscara presente ou oculta.
+
+`tests/e2e/dxf.spec.ts` exercita a importação pelo arquivo, a exigência de unidade, a medição antes de aplicar, a captura no editor e o cancelamento. Seleciona três segmentos com uma barra invertida já existente, cria dois nós e duas barras e confere um único desfazer/refazer com os mesmos IDs. Salva o projeto em um diretório temporário e o reabre com a referência embutida. [Arquivos de exemplo](../examples/README.md#referência-dxf)
+
+Com `OOFEM_BIN`, o navegador resolve a viga biapoiada e confere a mesma deformada após importar, ocultar e desfazer a ocultação da máscara.

@@ -26,6 +26,7 @@ describe("referenciais nodais", () => {
       JSON.stringify({
         ...oldProject,
         schemaVersion: 10,
+        dxfReferences: undefined,
         loadPatterns: loadPatterns.map(({ selfWeight, ...pattern }) => {
           void selfWeight;
           return pattern;

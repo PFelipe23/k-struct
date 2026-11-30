@@ -1,3 +1,8 @@
+import {
+  dxfReferenceErrors,
+  dxfReferenceLimit,
+  dxfReferenceSchema,
+} from "./dxf";
 import { loadPanelErrors } from "./loadPanel";
 import { panelModelErrors, panelAssembly } from "./surfacePanel";
 import { slabRings } from "./slabPolygon";
@@ -830,10 +835,14 @@ const sectionCutSchema = z.strictObject({
   retained: z.enum(["negative", "positive"]),
   datum: panelPoint,
 });
-export const projectSchema = z.strictObject({
+const projectV32 = z.strictObject({
   ...projectV31.shape,
   schemaVersion: z.literal(32),
   sectionCuts: z.array(sectionCutSchema).max(100).optional(),
+});
+export const projectSchema = projectV32.extend({
+  schemaVersion: z.literal(33),
+  dxfReferences: z.array(dxfReferenceSchema).max(dxfReferenceLimit),
 });
 export type SectionCut = z.infer<typeof sectionCutSchema>;
 export type LoadPanel = z.infer<typeof loadPanelSchema>;
@@ -933,7 +942,8 @@ function defaultGuides(): Project["guides"] {
 export function createProject(mode: Project["mode"] = "planar"): Project {
   return {
     format: "kstruct",
-    schemaVersion: 32,
+    schemaVersion: 33,
+    dxfReferences: [],
     meshConnections: [],
     selectionGroups: [],
     id: uid(),
@@ -1442,6 +1452,16 @@ export function parseProject(source: string): Project {
     const old = projectV31.safeParse(value);
     if (old.success) value = { ...old.data, schemaVersion: 32 };
   }
+  if (
+    typeof value === "object" &&
+    value !== null &&
+    "schemaVersion" in value &&
+    value.schemaVersion === 32
+  ) {
+    const old = projectV32.safeParse(value);
+    if (old.success)
+      value = { ...old.data, schemaVersion: 33, dxfReferences: [] };
+  }
   const parsed = projectSchema.safeParse(value);
   if (!parsed.success) {
     const panelFactorIssue = parsed.error.issues.find(
@@ -1492,7 +1512,7 @@ export function parseProject(source: string): Project {
       );
     }
     throw new Error(
-      "Formato incompatível. Use um projeto KStruct da versão 1 à 32, com valores numéricos finitos.",
+      "Formato incompatível. Use um projeto KStruct da versão 1 à 33, com valores numéricos finitos.",
     );
   }
   normalizeSlabPressureVertices(parsed.data);
@@ -1515,8 +1535,11 @@ function projectObjectIds(p: Pick<Project, "nodes" | "members" | "slabs">) {
 export function referenceErrors(p: Project): string[] {
   const errors: string[] = [];
   errors.push(...panelModelErrors(p), ...loadPanelErrors(p));
+  for (const ref of p.dxfReferences)
+    errors.push(...dxfReferenceErrors(ref, p.mode));
   for (const list of [
     p.sectionCuts ?? [],
+    p.dxfReferences,
     p.loadPanels ?? [],
     p.surfacePanels ?? [],
     p.nodes,

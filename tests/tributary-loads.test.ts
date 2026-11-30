@@ -294,9 +294,11 @@ describe("KS-47 · transferência de carga do painel às vigas", () => {
     delete p.loadPanels;
     expect(referenceErrors(p).join(" ")).toMatch(/sem painel/);
     delete p.loadPatterns[0].tributaryLoads;
-    expect(parseProject(JSON.stringify({ ...p, schemaVersion: 30 }))).toEqual(
-      p,
-    );
+    expect(
+      parseProject(
+        JSON.stringify({ ...p, schemaVersion: 30, dxfReferences: undefined }),
+      ),
+    ).toEqual(p);
   });
   numerical(
     "equilibra o pórtico com quatro pilares e confere esforços analíticos de vigas biengastadas em três malhas",

@@ -87,13 +87,14 @@ describe("peso próprio por padrão", () => {
     const old = {
       ...project,
       schemaVersion: 19,
+      dxfReferences: undefined,
       loadPatterns: project.loadPatterns.map(({ selfWeight, ...pattern }) => {
         void selfWeight;
         return pattern;
       }),
     };
     const migrated = parseProject(JSON.stringify(old));
-    expect(migrated.schemaVersion).toBe(32);
+    expect(migrated.schemaVersion).toBe(33);
     expect(migrated.loadPatterns[0].uniform).toEqual(
       project.loadPatterns[0].uniform,
     );

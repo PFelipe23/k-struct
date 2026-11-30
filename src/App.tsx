@@ -1,3 +1,4 @@
+import DxfReferenceDialog from "./components/DxfReferenceDialog";
 import { SectionCutsDialog } from "./components/SectionCutsDialog";
 import { LoadPanelDialog, newLoadPanel } from "./components/LoadPanelDialog";
 import {
@@ -25,6 +26,7 @@ import {
   Boxes,
   ChevronDown,
   CircleDot,
+  FileImage,
   FilePlus2,
   FolderOpen,
   Save,
@@ -84,6 +86,7 @@ import {
   subtract,
   origin,
   planeCoordinates,
+  tolerance,
   type PlaneKind,
   type Point3,
   type WorkPlane,
@@ -184,6 +187,7 @@ const initialPlanes = (levelId = ""): Record<PlanePanel, PlaneChoice> => ({
 const initial = () => {
   try {
     const cached =
+      localStorage.getItem("kstruct.draft.v33") ??
       localStorage.getItem("kstruct.draft.v32") ??
       localStorage.getItem("kstruct.draft.v31") ??
       localStorage.getItem("kstruct.draft.v30") ??
@@ -224,9 +228,12 @@ const initial = () => {
 };
 function sameAnalysisModel(a: Project, b: Project) {
   return (
-    !!(a.sectionCuts || b.sectionCuts) &&
-    JSON.stringify({ ...a, sectionCuts: undefined }) ===
-      JSON.stringify({ ...b, sectionCuts: undefined })
+    JSON.stringify({
+      ...a,
+      sectionCuts: undefined,
+      dxfReferences: undefined,
+    }) ===
+    JSON.stringify({ ...b, sectionCuts: undefined, dxfReferences: undefined })
   );
 }
 export default function App() {
@@ -302,6 +309,7 @@ export default function App() {
     | "sections"
     | "member-edit"
     | "duplicates"
+    | "dxf"
     | "nodes"
     | "new-project"
     | "selection"
@@ -605,7 +613,7 @@ export default function App() {
     dirty = serialized !== saved;
   useEffect(() => {
     try {
-      localStorage.setItem("kstruct.draft.v32", serialized);
+      localStorage.setItem("kstruct.draft.v33", serialized);
     } catch {
       setMessage(
         "Não foi possível guardar o rascunho automático. Salve o projeto em arquivo.",
@@ -905,6 +913,7 @@ export default function App() {
         launchDialog === "materials" ||
         launchDialog === "sections" ||
         launchDialog === "nodes" ||
+        launchDialog === "dxf" ||
         launchDialog === "selection" ||
         settings ||
         confirmation ||
@@ -1600,6 +1609,13 @@ Equilíbrio global verificado. ${outcome.result.panels ? "Consulte os deslocamen
                 >
                   <ScanSearch size={20} />
                   <span>Duplicidades</span>
+                </button>
+                <button
+                  className="tool-button"
+                  onClick={() => setLaunchDialog("dxf")}
+                >
+                  <FileImage size={20} />
+                  <span>Referência DXF</span>
                 </button>
                 <button
                   className="tool-button"
@@ -2786,6 +2802,34 @@ Equilíbrio global verificado. ${outcome.result.panels ? "Consulte os deslocamen
             setDisplay("model");
             setMessage("Definições de carga aplicadas.");
             return null;
+          }}
+        />
+      )}
+      {launchDialog === "dxf" && (
+        <DxfReferenceDialog
+          project={p}
+          plane={viewPlane(planePanel).plane}
+          defaultSection={sectionId}
+          edit={edit}
+          onClose={() => setLaunchDialog(null)}
+          onApply={(target, memberIds) => {
+            const guide = p.guides[planeCoordinates[target.kind][2]].find(
+              ({ position }) => Math.abs(position - target.offset) < tolerance,
+            );
+            if (spatial && guide) {
+              if (splitPlanes && target.kind !== "XY") setLayout("dual");
+              setPlanes((current) => ({
+                ...current,
+                primary: { kind: target.kind, guideId: guide.id },
+              }));
+              setActivePanel("primary");
+            }
+            if (memberIds.length) {
+              changeTool("select");
+              setSelection(memberIds.map((id) => ({ kind: "member", id })));
+              setMessage(`${memberIds.length} barras criadas a partir do DXF.`);
+            } else setMessage("Referência DXF aplicada.");
+            setLaunchDialog(null);
           }}
         />
       )}

@@ -31,7 +31,11 @@ test("edita em centímetros, desfaz, salva e consulta as faces da barra no OOFEM
     ({ project, units }) => {
       localStorage.setItem(
         "kstruct.draft.v11",
-        JSON.stringify({ ...project, schemaVersion: 11 }),
+        JSON.stringify({
+          ...project,
+          schemaVersion: 11,
+          dxfReferences: undefined,
+        }),
       );
       localStorage.setItem("kstruct.units", JSON.stringify(units));
     },

@@ -1,3 +1,4 @@
+import { dxfOverlay } from "../domain/dxf";
 import { LoadPanelFootprint } from "./LoadPanelFootprint";
 import { distributeLoadPanel } from "../domain/loadPanel";
 import { PressureProjection } from "./PressureProjection";
@@ -203,6 +204,27 @@ export default function WorkPlaneView({
   const markerId = useId();
   const spatial = project.mode === "spatial";
   const [axisU, axisV, normal] = planeCoordinates[plane.kind];
+  const overlay = useMemo(
+    () => dxfOverlay(project.dxfReferences, plane),
+    [project.dxfReferences, plane.kind, plane.offset],
+  );
+  const referencePoints = useMemo(
+    () =>
+      overlay.flatMap(({ a, b, snap, label }) =>
+        snap
+          ? [
+              { point: a, label: `Extremidade · ${label}` },
+              { point: b, label: `Extremidade · ${label}` },
+              {
+                point: interpolate(a, b, 0.5),
+                label: `Ponto médio · ${label}`,
+              },
+            ]
+          : [],
+      ),
+    [overlay],
+  );
+  const minScale = overlay.length ? 1e-12 : 10;
   const uGuides = spatial || quick ? project.guides[axisU] : [];
   const vGuides = spatial || quick ? project.guides[axisV] : [];
   const nodes = project.nodes.filter((n) => onPlane(n, plane));
@@ -284,16 +306,22 @@ export default function WorkPlaneView({
       ...points.map((n) => n[axisV]),
       ...vGuides.map((g) => g.position),
     ];
-    const minU = Math.min(0, ...us),
+    let minU = Math.min(0, ...us),
       maxU = Math.max(6, ...us);
-    const minV = Math.min(0, ...vs),
+    let minV = Math.min(0, ...vs),
       maxV = Math.max(0, ...vs);
+    for (const { a, b } of overlay) {
+      minU = Math.min(minU, a[axisU], b[axisU]);
+      maxU = Math.max(maxU, a[axisU], b[axisU]);
+      minV = Math.min(minV, a[axisV], b[axisV]);
+      maxV = Math.max(maxV, a[axisV], b[axisV]);
+    }
     const bounds = ref.current?.getBoundingClientRect() ?? size;
     setCamera({
       u: (minU + maxU) / 2,
       v: (minV + maxV) / 2,
       scale: Math.max(
-        10,
+        minScale,
         Math.min(
           (bounds.width - 105) / Math.max(6, maxU - minU),
           (bounds.height - Math.min(120, bounds.height * 0.35)) /
@@ -371,6 +399,7 @@ export default function WorkPlaneView({
       anchor: snapAnchor,
       nodes: project.nodes,
       members: project.members,
+      referencePoints,
       uGuides,
       vGuides,
     });
@@ -499,7 +528,14 @@ export default function WorkPlaneView({
     }
     return magnitude;
   }, [component, envelopeResult, result, sectionPlot]);
-  const gridStep = camera.scale < 25 ? 2 : camera.scale > 120 ? 0.5 : 1;
+  const gridStep =
+    camera.scale < 10
+      ? 10 ** Math.ceil(Math.log10(25 / camera.scale))
+      : camera.scale < 25
+        ? 2
+        : camera.scale > 120
+          ? 0.5
+          : 1;
   const grid = (center: number, pixels: number) => {
     const start =
       Math.floor((center - pixels / 2 / camera.scale) / gridStep) * gridStep;
@@ -568,7 +604,10 @@ export default function WorkPlaneView({
             title="Diminuir zoom"
             aria-label="Diminuir zoom"
             onClick={() =>
-              setCamera((c) => ({ ...c, scale: Math.max(10, c.scale / 1.2) }))
+              setCamera((c) => ({
+                ...c,
+                scale: Math.max(minScale, c.scale / 1.2),
+              }))
             }
           >
             <Minus size={14} />
@@ -662,7 +701,7 @@ export default function WorkPlaneView({
           setCamera((c) => ({
             ...c,
             scale: Math.max(
-              10,
+              minScale,
               Math.min(300, c.scale * (e.deltaY < 0 ? 1.1 : 1 / 1.1)),
             ),
           }));
@@ -786,6 +825,18 @@ export default function WorkPlaneView({
             </g>
           ))}
         </g>
+        {!!overlay.length && (
+          <g className="dxf-overlay" aria-label="Referências DXF">
+            <path
+              d={overlay
+                .map(
+                  ({ a, b }) =>
+                    `M ${sx(a[axisU])} ${sy(a[axisV])} L ${sx(b[axisU])} ${sy(b[axisV])}`,
+                )
+                .join(" ")}
+            />
+          </g>
+        )}
         {hoverSpan && (
           <line
             aria-label="Vão a lançar"

@@ -18,6 +18,7 @@ export function projectV9(project: Project) {
   return {
     ...project,
     schemaVersion: 9,
+    dxfReferences: undefined,
     loadPatterns: legacyPatterns(project),
     sections: project.sections.map((s) => {
       const { shape, ...legacy } = rectangle(s);

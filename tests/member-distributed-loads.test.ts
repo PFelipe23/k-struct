@@ -30,6 +30,7 @@ describe("KS-30 · cargas distribuídas em trechos", () => {
         JSON.stringify({
           ...legacy,
           schemaVersion: 17,
+          dxfReferences: undefined,
           loadPatterns: legacyPatterns(legacy),
         }),
       ),

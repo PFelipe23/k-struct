@@ -30,6 +30,7 @@ describe("molas nodais", () => {
       JSON.stringify({
         ...p,
         schemaVersion: 13,
+        dxfReferences: undefined,
         loadPatterns: legacyPatterns(p),
       }),
     );

@@ -111,9 +111,11 @@ describe("KS-41 · contornos físicos da laje", () => {
     normalized[0].y += 0.1;
     expect(parseProject(serializeProject(project))).toEqual(project);
     const old = slabBenchmarkProject();
-    expect(parseProject(JSON.stringify({ ...old, schemaVersion: 23 }))).toEqual(
-      old,
-    );
+    expect(
+      parseProject(
+        JSON.stringify({ ...old, schemaVersion: 23, dxfReferences: undefined }),
+      ),
+    ).toEqual(old);
   });
 
   it("abre um furo no retângulo legado e conserva o painel, a pressão e os apoios na conversão para DKT", () => {

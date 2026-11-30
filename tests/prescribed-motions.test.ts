@@ -30,6 +30,7 @@ it("migra v18 sem mudar os IDs e rejeita prescrições duplicadas, livres, elás
       JSON.stringify({
         ...p,
         schemaVersion: 18,
+        dxfReferences: undefined,
         loadPatterns: legacyPatterns(p),
       }),
     ),

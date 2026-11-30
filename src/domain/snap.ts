@@ -7,8 +7,9 @@
  *    no plano ativo. O pé da perpendicular só é avaliado quando há `anchor` válido no
  *    plano ativo. Dentro do raio, vence o menor erro em pixels na tela (em empate
  *    <= 1e-6 px, `midpoint` vence de forma determinística).
- * 3. `guide` (raio 10 px por eixo): guias/eixos do plano ativo no modo espacial.
- * 4. `grid` (fallback): malha regular com passo de 0,50 m.
+ * 3. `dxf` (raio 12 px): extremidades e pontos médios da referência visível.
+ * 4. `guide` (raio 10 px por eixo): guias/eixos do plano ativo no modo espacial.
+ * 5. `grid` (fallback): malha regular com passo de 0,50 m.
  */
 import {
   distance,
@@ -27,6 +28,7 @@ export type SnapKind =
   | "node"
   | "midpoint"
   | "perpendicular"
+  | "dxf"
   | "guide"
   | "grid"
   | "relative";
@@ -60,6 +62,7 @@ export type SnapInput = {
     z: number;
   }[];
   members: readonly { id: string; name: string; start: string; end: string }[];
+  referencePoints?: readonly { point: Point3; label: string }[];
   uGuides: readonly { position: number }[];
   vGuides: readonly { position: number }[];
 };
@@ -79,6 +82,7 @@ export function resolveWorkPlaneSnap({
   anchor,
   nodes,
   members,
+  referencePoints = [],
   uGuides,
   vGuides,
 }: SnapInput): SnapCandidate {
@@ -191,6 +195,24 @@ export function resolveWorkPlaneSnap({
     }
   }
   if (bestSegmentRef) return bestSegmentRef;
+  let bestDxf: SnapCandidate | null = null;
+  for (const { point, label } of referencePoints) {
+    const u = point[axisU],
+      v = point[axisV];
+    if (!onPlane(point, plane) || !matchesLock(u, v)) continue;
+    const screenErrorPx = Math.hypot(u - rawU, v - rawV) * scale;
+    if (screenErrorPx < (bestDxf?.screenErrorPx ?? POINT_RADIUS_PX))
+      bestDxf = {
+        u,
+        v,
+        point,
+        kind: "dxf",
+        label,
+        screenErrorPx,
+        distance: computeDistance(point),
+      };
+  }
+  if (bestDxf) return bestDxf;
 
   const snapAxis = (
     value: number,

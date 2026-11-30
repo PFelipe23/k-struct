@@ -25,6 +25,7 @@ describe("modificadores de rigidez", () => {
       JSON.stringify({
         ...p,
         schemaVersion: 12,
+        dxfReferences: undefined,
         loadPatterns: legacyPatterns(p),
       }),
     );
