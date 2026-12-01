@@ -7,7 +7,7 @@ use std::{
         Arc, OnceLock,
     },
 };
-use tauri::{State, WebviewWindow};
+use tauri::{Manager, State, WebviewWindow};
 
 #[derive(Default)]
 pub struct Updates {

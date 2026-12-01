@@ -496,6 +496,19 @@ fn native_adapter_real_package() {
         previous_version: None,
     };
     let data = root.path().join("launcher data");
+    #[cfg(target_os = "linux")]
+    let shortcut = {
+        let xdg = root.path().join("xdg");
+        let applications = xdg.join("applications");
+        fs::create_dir_all(&applications).unwrap();
+        std::env::set_var("XDG_DATA_HOME", xdg);
+        let file = applications.join("openstruct-kstruct.desktop");
+        fs::write(&file, format!(
+            "[Desktop Entry]\nName=KStruct\nExec=/caminho-inativo\nIcon=openstruct-kstruct\nX-OpenStruct-Managed=true\nX-OpenStruct-Root={}\n",
+            apps.display(),
+        )).unwrap();
+        file
+    };
     let state_path = data.join("state.json");
     let mut other = old.clone();
     other.app_id = "other-test-product".into();
@@ -530,9 +543,16 @@ fn native_adapter_real_package() {
     assert!(install_managed(&data, &source, &request, &selection, &c).is_err());
     drop(held);
     let result = install_managed(&data, &source, &request, &selection, &c);
-    let (updated, _) = result.as_ref().unwrap();
+    let (updated, warning) = result.as_ref().unwrap();
     confirm_product(updated, &version).unwrap();
     check_engine(updated, root.path());
+    assert!(warning.is_none(), "{warning:?}");
+    #[cfg(target_os = "linux")]
+    {
+        let text = fs::read_to_string(shortcut).unwrap();
+        assert!(text.contains(&format!("Exec=\"{}\"\n", updated.display())));
+        assert!(text.contains("Icon=openstruct-kstruct\n"));
+    }
     let held = storage::acquire_lock(&data).unwrap();
     let saved: serde_json::Value = limited_json(&state_path, 5_000_000).unwrap();
     assert_eq!(saved["settings"], raw["settings"]);
