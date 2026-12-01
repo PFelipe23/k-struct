@@ -38,7 +38,9 @@ jobs:
           toolchain: "1.100.0"
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri -> target
+          workspaces: |
+            src-tauri -> target
+            crates/openstruct-distribution -> target
           key: desktop-packages
           cache-on-failure: true
       - uses: actions/cache/restore@v4
@@ -73,6 +75,8 @@ jobs:
           $name = if ($IsWindows) { 'oofem.exe' } else { 'oofem' }
           $env:OOFEM_BIN = (Resolve-Path ".oofem-dist/build/bin/$name").Path
           npm test
+      - name: Verify standalone and managed update adapters
+        run: node scripts/test-update-adapter.mjs
       - name: Install and test Linux packages without network
         if: runner.os == 'Linux'
         run: bash scripts/smoke-linux.sh

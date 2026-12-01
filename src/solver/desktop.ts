@@ -1,3 +1,4 @@
+import { trackDesktopActivity } from "../desktopActivity";
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
@@ -102,9 +103,9 @@ export function cancelAnalysis(runId: string) {
   return invoke<boolean>("cancel_oofem", { runId });
 }
 export function diagnoseEngine(executable: string) {
-  return invoke<Diagnostic>("diagnose_oofem", {
-    executable: executable || null,
-  });
+  return trackDesktopActivity(() =>
+    invoke<Diagnostic>("diagnose_oofem", { executable: executable || null }),
+  );
 }
 export function recentRuns() {
   return invoke<RunSummary[]>("list_oofem_runs");
@@ -129,10 +130,12 @@ export async function exportFile(
     download(name, content, type);
     return true;
   }
-  const path = await save({ title: "Exportar arquivo", defaultPath: name });
-  if (!path) return false;
-  await writeTextFile(path, content);
-  return true;
+  return trackDesktopActivity(async () => {
+    const path = await save({ title: "Exportar arquivo", defaultPath: name });
+    if (!path) return false;
+    await writeTextFile(path, content);
+    return true;
+  });
 }
 export async function saveProject(p: Project): Promise<boolean> {
   const name = p.name.replace(/[^\p{L}\p{N} _-]/gu, "").trim() || "projeto";
@@ -141,28 +144,34 @@ export async function saveProject(p: Project): Promise<boolean> {
     download(`${name}.kstruct.json`, content, "application/json");
     return true;
   }
-  const path = await save({
-    title: "Salvar projeto KStruct",
-    defaultPath: `${name}.kstruct.json`,
-    filters: [{ name: "Projeto KStruct", extensions: ["json"] }],
+  return trackDesktopActivity(async () => {
+    const path = await save({
+      title: "Salvar projeto KStruct",
+      defaultPath: `${name}.kstruct.json`,
+      filters: [{ name: "Projeto KStruct", extensions: ["json"] }],
+    });
+    if (!path) return false;
+    await writeTextFile(path, content);
+    return true;
   });
-  if (!path) return false;
-  await writeTextFile(path, content);
-  return true;
 }
 export async function openProject(): Promise<Project | null> {
-  const path = await open({
-    title: "Abrir projeto KStruct",
-    multiple: false,
-    directory: false,
-    filters: [{ name: "Projeto KStruct", extensions: ["json"] }],
+  return trackDesktopActivity(async () => {
+    const path = await open({
+      title: "Abrir projeto KStruct",
+      multiple: false,
+      directory: false,
+      filters: [{ name: "Projeto KStruct", extensions: ["json"] }],
+    });
+    return path ? parseProject(await readTextFile(path)) : null;
   });
-  return path ? parseProject(await readTextFile(path)) : null;
 }
 export async function chooseSolver(): Promise<string | null> {
-  return await open({
-    title: "Selecione o executável OOFEM",
-    multiple: false,
-    directory: false,
-  });
+  return trackDesktopActivity(() =>
+    open({
+      title: "Selecione o executável OOFEM",
+      multiple: false,
+      directory: false,
+    }),
+  );
 }

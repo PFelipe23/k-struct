@@ -2908,3 +2908,52 @@ button.primary {
 .cut-preview .cut-trace { stroke-width: 4; }
 .cut-preview text { fill: currentColor; font-size: 12px; }
 @media(max-width: 650px) { .section-cuts-dialog .cut-layout { grid-template-columns: 1fr; } }
+
+.desktop-updates-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  margin-inline-start: 0.65rem;
+  padding: 0.2rem 0.4rem;
+}
+.desktop-update-offer {
+  position: fixed;
+  right: 1rem;
+  bottom: 3.25rem;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  max-width: min(32rem, calc(100% - 2rem));
+  padding: 0.75rem;
+  border: 1px solid var(--accent-border);
+  border-radius: 0.65rem;
+  color: var(--text);
+  background: var(--surface-dialog);
+  box-shadow: 0 8px 25px var(--shadow-dialog);
+}
+.desktop-update-offer div { flex: 1; }
+.desktop-update-offer p { margin: 0.2rem 0 0; }
+.desktop-update-offer button { padding: 0.45rem 0.65rem; }
+.desktop-updates-dialog.modal {
+  width: min(40rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  overflow: auto;
+  color: var(--text);
+  padding: 1.25rem;
+}
+.desktop-updates-dialog::backdrop { background: var(--overlay); }
+.desktop-update-notes {
+  max-height: 12rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--surface-input);
+  border: 1px solid var(--line);
+  border-radius: 0.4rem;
+  padding: 0.7rem;
+}
+.desktop-update-progress { display: grid; gap: 0.3rem; margin-top: 0.75rem; }
+.desktop-update-progress progress { width: 100%; }
+.desktop-updates-dialog .desktop-update-error { color: var(--danger); }

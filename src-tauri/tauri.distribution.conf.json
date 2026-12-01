@@ -1,7 +1,7 @@
 {
   "bundle": {
     "active": true,
-    "resources": { "resources/oofem/": "oofem/", "../LICENSE": "LICENSE-KStruct.txt" },
+    "resources": { "resources/oofem/": "oofem/", "../LICENSE": "LICENSE-KStruct.txt", "../crates/openstruct-distribution/LICENSE": "LICENSE-OpenStruct-Distribution.txt" },
     "linux": {
       "deb": { "depends": ["libstdc++6", "libgcc-s1"] }
     },

@@ -50,6 +50,21 @@ impl AnalysisState {
         })
     }
 
+    /// Serialize update handoff with new solver reservations. A failed handoff
+    /// leaves the solver available and never cancels the current execution.
+    pub fn authorize_update(
+        &self,
+        authorize: impl FnOnce() -> Result<(), String>,
+    ) -> Result<(), String> {
+        let active = self.0.active.lock().map_err(|e| e.to_string())?;
+        if active.is_some() || self.0.exiting.load(Ordering::Acquire) {
+            return Err("Aguarde o término da execução do OOFEM antes de atualizar.".into());
+        }
+        authorize()?;
+        self.0.exiting.store(true, Ordering::Release);
+        Ok(())
+    }
+
     pub fn on_exit(&self, app: &AppHandle, api: ExitRequestApi) {
         let Ok(active) = self.0.active.lock() else {
             return;
@@ -183,12 +198,17 @@ pub fn cancel_oofem(state: State<'_, AnalysisState>, run_id: String) -> Result<b
 #[tauri::command]
 pub async fn diagnose_oofem(
     app: AppHandle,
+    state: State<'_, AnalysisState>,
     executable: Option<String>,
 ) -> Result<Diagnostic, String> {
     let location = EngineLocation::from_app(&app)?;
-    tauri::async_runtime::spawn_blocking(move || location.diagnose(executable.as_deref()))
-        .await
-        .map_err(|e| e.to_string())
+    let lease = state.reserve("diagnose")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _lease = lease;
+        location.diagnose(executable.as_deref())
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

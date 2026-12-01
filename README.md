@@ -27,6 +27,7 @@ O editor trabalha com projetos **planos XZ** ou **espaciais XYZ** e usa a mesma 
 - Em **Modelo → Painel de carga**, escolha três nós de um retângulo horizontal e a direção do vão. Confira a área, a força e a carga linear de cada viga antes de aplicar. A distribuição em duas direções usa bissetrizes a 45°. [Pórtico com painel de 6 × 4 m](examples/portico-painel-de-carga.kstruct.json)
 - Salvar e reabrir `.kstruct.json` no esquema v32, com migração dos projetos v1 a v31 na abertura. Desfazer e refazer até 50 edições e recuperar o último rascunho local.
 - Executar o OOFEM 3.0 integrado nos pacotes Windows e Linux, com diagnóstico, cancelamento e histórico local.
+- Consultar atualizações do KStruct desktop ao abrir o aplicativo ou pela barra de status. [Atualização e instalação](docs/DISTRIBUTION.md#atualizar-pelo-kstruct)
 - Resolver a estática linear com `Beam2d` ou `Beam3d`. Consultar os seis componentes de reações, deslocamentos e esforços no modelo espacial, além de deformada, diagramas, CSV e saída do OOFEM.
 - Invalidar resultados após alterações. Verificar conectividade, apoios de cada componente e equilíbrio global antes de apresentar resultados.
 

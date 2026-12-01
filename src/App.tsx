@@ -1,3 +1,5 @@
+import DesktopUpdates from "./components/DesktopUpdates";
+import { desktopActivityPending } from "./desktopActivity";
 import { SectionCutsDialog } from "./components/SectionCutsDialog";
 import { LoadPanelDialog, newLoadPanel } from "./components/LoadPanelDialog";
 import {
@@ -831,17 +833,55 @@ export default function App() {
     if (dirty) setConfirmation({ label, action });
     else action();
   };
+  const persistProject = async (project: Project) => {
+    const snapshot = serializeProject(project);
+    if (!(await saveProject(project))) return false;
+    setSaved(snapshot);
+    setMessage("Projeto salvo.");
+    return true;
+  };
   const save = async () => {
     try {
-      const project = current.current;
-      const snapshot = serializeProject(project);
-      if (await saveProject(project)) {
-        setSaved(snapshot);
-        setMessage("Projeto salvo.");
-      }
+      await persistProject(current.current);
     } catch (e) {
       setMessage(String(e));
     }
+  };
+  const prepareUpdateRestart = async () => {
+    const requireIdle = () => {
+      if (runLock.current)
+        throw new Error(
+          "Aguarde a análise ou a fila do OOFEM terminar antes de atualizar.",
+        );
+      if (desktopActivityPending())
+        throw new Error(
+          "Aguarde a importação, a exportação ou a gravação em andamento.",
+        );
+    };
+    requireIdle();
+    const project = current.current;
+    const snapshot = serializeProject(project);
+    if (snapshot !== saved && !(await persistProject(project)))
+      throw new Error(
+        "Salvamento cancelado. A instalação pode ser retomada nesta janela.",
+      );
+    const verifyReady = () => {
+      requireIdle();
+      if (current.current !== project)
+        throw new Error(
+          "O projeto mudou antes do reinício. Confira-o e tente novamente.",
+        );
+    };
+    verifyReady();
+    try {
+      localStorage.setItem("kstruct.draft.v32", snapshot);
+      localStorage.setItem("kstruct.oofem.path", executable);
+    } catch {
+      throw new Error(
+        "Falha ao preservar a recuperação ou o caminho do OOFEM. Tente novamente após liberar espaço para os dados locais.",
+      );
+    }
+    return verifyReady;
   };
   const open = async () => {
     try {
@@ -899,6 +939,7 @@ export default function App() {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (
+        document.querySelector(".desktop-updates-dialog[open]") ||
         showCuts ||
         loadEditor ||
         memberLoadDraft ||
@@ -2675,6 +2716,13 @@ Equilíbrio global verificado. ${outcome.result.panels ? "Consulte os deslocamen
           {units.force} · {units.length} · rad <i />{" "}
           {desktop() ? "Desktop" : "Navegador · edição"} <i /> OpenStruct
         </span>
+        {desktop() && (
+          <DesktopUpdates
+            dirty={dirty}
+            running={running}
+            protectRestart={prepareUpdateRestart}
+          />
+        )}
       </footer>
       <input
         ref={fileInput}

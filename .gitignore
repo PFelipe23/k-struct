@@ -10,6 +10,7 @@ playwright-report/
 .DS_Store
 
 crates/solver-runner/target/
+crates/openstruct-distribution/target/
 .oofem-src/
 .oofem-build/
 .oofem-dist/
