@@ -858,39 +858,113 @@ const projectV32 = z.strictObject({
   schemaVersion: z.literal(32),
   sectionCuts: z.array(sectionCutSchema).max(100).optional(),
 });
-const projectV33 = projectV32
+const projectV33Shape = projectV32.extend({
+  schemaVersion: z.literal(33),
+  massSources: z.array(massSourceSchema).max(100).optional(),
+});
+function refineMassSources(
+  project: Pick<
+    z.infer<typeof projectV33Shape>,
+    "massSources" | "nodes" | "loadPatterns"
+  >,
+  context: z.RefinementCtx,
+) {
+  const ids = new Set<string>(),
+    names = new Set<string>();
+  for (const [index, source] of (project.massSources ?? []).entries()) {
+    const normalizedName = source.name.trim().toLocaleLowerCase("pt-BR");
+    if (ids.has(source.id))
+      context.addIssue({
+        code: "custom",
+        path: ["massSources", index, "id"],
+        message: "ID de fonte de massa repetido.",
+      });
+    if (names.has(normalizedName))
+      context.addIssue({
+        code: "custom",
+        path: ["massSources", index, "name"],
+        message: "Já existe uma fonte de massa com esse nome.",
+      });
+    ids.add(source.id);
+    names.add(normalizedName);
+    const nodeIds = new Set<string>();
+    for (const [entryIndex, entry] of source.nodalMasses.entries()) {
+      if (!project.nodes.some((node) => node.id === entry.nodeId))
+        context.addIssue({
+          code: "custom",
+          path: ["massSources", index, "nodalMasses", entryIndex, "nodeId"],
+          message: "Nó de massa inexistente.",
+        });
+      if (nodeIds.has(entry.nodeId))
+        context.addIssue({
+          code: "custom",
+          path: ["massSources", index, "nodalMasses", entryIndex, "nodeId"],
+          message: "Nó repetido na fonte de massa.",
+        });
+      nodeIds.add(entry.nodeId);
+    }
+    const patternIds = new Set<string>();
+    for (const [factorIndex, factor] of source.patternFactors.entries()) {
+      if (
+        !project.loadPatterns.some((pattern) => pattern.id === factor.patternId)
+      )
+        context.addIssue({
+          code: "custom",
+          path: [
+            "massSources",
+            index,
+            "patternFactors",
+            factorIndex,
+            "patternId",
+          ],
+          message: "Padrão de carga inexistente.",
+        });
+      if (patternIds.has(factor.patternId))
+        context.addIssue({
+          code: "custom",
+          path: [
+            "massSources",
+            index,
+            "patternFactors",
+            factorIndex,
+            "patternId",
+          ],
+          message: "Padrão repetido na fonte de massa.",
+        });
+      patternIds.add(factor.patternId);
+    }
+  }
+}
+const projectV33 = projectV33Shape.superRefine(refineMassSources);
+export const modalModeLimit = 30;
+const modalCaseSchema = z.strictObject({
+  id,
+  name: text,
+  massSourceId: id,
+  modes: z.number().int().min(1).max(modalModeLimit),
+});
+export type ModalCase = z.infer<typeof modalCaseSchema>;
+export const projectSchema = projectV33Shape
   .extend({
-    schemaVersion: z.literal(33),
-    massSources: z.array(massSourceSchema).max(100).optional(),
+    schemaVersion: z.literal(34),
+    modalCases: z.array(modalCaseSchema).max(100).optional(),
   })
   .superRefine((project, context) => {
-    const ids = new Set<string>(), names = new Set<string>();
-    for (const [index, source] of (project.massSources ?? []).entries()) {
-      const normalizedName = source.name.trim().toLocaleLowerCase("pt-BR");
-      if (ids.has(source.id))
-        context.addIssue({ code: "custom", path: ["massSources", index, "id"], message: "ID de fonte de massa repetido." });
-      if (names.has(normalizedName))
-        context.addIssue({ code: "custom", path: ["massSources", index, "name"], message: "Já existe uma fonte de massa com esse nome." });
-      ids.add(source.id); names.add(normalizedName);
-      const nodeIds = new Set<string>();
-      for (const [entryIndex, entry] of source.nodalMasses.entries()) {
-        if (!project.nodes.some((node) => node.id === entry.nodeId))
-          context.addIssue({ code: "custom", path: ["massSources", index, "nodalMasses", entryIndex, "nodeId"], message: "Nó de massa inexistente." });
-        if (nodeIds.has(entry.nodeId))
-          context.addIssue({ code: "custom", path: ["massSources", index, "nodalMasses", entryIndex, "nodeId"], message: "Nó repetido na fonte de massa." });
-        nodeIds.add(entry.nodeId);
-      }
-      const patternIds = new Set<string>();
-      for (const [factorIndex, factor] of source.patternFactors.entries()) {
-        if (!project.loadPatterns.some((pattern) => pattern.id === factor.patternId))
-          context.addIssue({ code: "custom", path: ["massSources", index, "patternFactors", factorIndex, "patternId"], message: "Padrão de carga inexistente." });
-        if (patternIds.has(factor.patternId))
-          context.addIssue({ code: "custom", path: ["massSources", index, "patternFactors", factorIndex, "patternId"], message: "Padrão repetido na fonte de massa." });
-        patternIds.add(factor.patternId);
-      }
+    refineMassSources(project, context);
+    const ids = new Set<string>();
+    const sources = new Set(project.massSources?.map(({ id }) => id));
+    for (const [index, c] of (project.modalCases ?? []).entries()) {
+      if (ids.has(c.id) || !sources.has(c.massSourceId))
+        context.addIssue({
+          code: "custom",
+          path: ["modalCases", index],
+          message: ids.has(c.id)
+            ? "ID de caso modal repetido."
+            : "Fonte de massa do caso modal inexistente.",
+        });
+      ids.add(c.id);
     }
   });
-export const projectSchema = projectV33;
 export type MassSource = z.infer<typeof massSourceSchema>;
 export type SectionCut = z.infer<typeof sectionCutSchema>;
 export type LoadPanel = z.infer<typeof loadPanelSchema>;
@@ -925,8 +999,18 @@ export const defaultElasticProperties = {
 } as const;
 export type Project = z.infer<typeof projectSchema>;
 export function sameAnalysisModel(a: Project, b: Project) {
-  const { sectionCuts: _cutsA, massSources: _sourcesA, ...modelA } = a;
-  const { sectionCuts: _cutsB, massSources: _sourcesB, ...modelB } = b;
+  const {
+    sectionCuts: _cutsA,
+    massSources: _sourcesA,
+    modalCases: _modalA,
+    ...modelA
+  } = a;
+  const {
+    sectionCuts: _cutsB,
+    massSources: _sourcesB,
+    modalCases: _modalB,
+    ...modelB
+  } = b;
   return JSON.stringify(modelA) === JSON.stringify(modelB);
 }
 export type AnalysisCase = Project["analysisCases"][number];
@@ -995,7 +1079,7 @@ function defaultGuides(): Project["guides"] {
 export function createProject(mode: Project["mode"] = "planar"): Project {
   return {
     format: "kstruct",
-    schemaVersion: 33,
+    schemaVersion: 34,
     meshConnections: [],
     selectionGroups: [],
     id: uid(),
@@ -1511,11 +1595,26 @@ export function parseProject(source: string): Project {
     value.schemaVersion === 32
   ) {
     const old = projectV32.safeParse(value);
-    if (old.success)
-      value = { ...old.data, schemaVersion: 33 };
+    if (old.success) value = { ...old.data, schemaVersion: 33 };
+  }
+  if (
+    value &&
+    typeof value === "object" &&
+    "schemaVersion" in value &&
+    value.schemaVersion === 33
+  ) {
+    const old = projectV33.safeParse(value);
+    if (old.success) value = { ...old.data, schemaVersion: 34 };
   }
   const parsed = projectSchema.safeParse(value);
   if (!parsed.success) {
+    const modalCaseIssue = parsed.error.issues.find(
+      ({ path }) => path[0] === "modalCases",
+    );
+    if (modalCaseIssue)
+      throw new Error(
+        `Caso modal ${Number(modalCaseIssue.path[1]) + 1}: ${modalCaseIssue.message}`,
+      );
     const panelFactorIssue = parsed.error.issues.find(
       (v) => v.path[0] === "surfacePanels" && v.path[2] === "stiffness",
     );
@@ -1933,7 +2032,10 @@ export function referenceErrors(p: Project): string[] {
   return errors;
 }
 
-export function analysisErrors(p: Project): string[] {
+export function analysisErrors(
+  p: Project,
+  { modal = false }: { modal?: boolean } = {},
+): string[] {
   const errors = referenceErrors(p);
   if (errors.length) return errors;
   if (p.surfacePanels?.length) {
@@ -1988,15 +2090,17 @@ export function analysisErrors(p: Project): string[] {
       );
     return errors;
   }
-  return frameAnalysisErrors(p, errors);
+  return frameAnalysisErrors(p, errors, modal);
 }
 
-function frameAnalysisErrors(p: Project, errors: string[]) {
+function frameAnalysisErrors(p: Project, errors: string[], modal = false) {
+  const elasticNode = (n: StructuralNode) =>
+    modal && supportDofs.some((dof) => hasSpring(n, dof));
   const byId = new Map(p.nodes.map((n) => [n.id, n]));
   if (
     !p.members.length &&
     !p.diaphragms?.length &&
-    !p.nodes.some((n) => n.foundation)
+    !p.nodes.some((n) => n.foundation || elasticNode(n))
   )
     errors.push("Lance pelo menos uma barra para analisar.");
   if (p.mode === "planar") {
@@ -2047,7 +2151,7 @@ function frameAnalysisErrors(p: Project, errors: string[]) {
       (m) =>
         interiorParameter(n, byId.get(m.start)!, byId.get(m.end)!) !== null,
     );
-    if (n.foundation && !host) continue;
+    if ((n.foundation || elasticNode(n)) && !host) continue;
     errors.push(
       host
         ? `${n.name} está isolado no interior de ${host.name}. Use Conexões da malha.`

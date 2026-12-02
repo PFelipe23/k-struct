@@ -1,0 +1,43 @@
+############################################################## www.oofem.org ###
+  ____  ____  __________  ___
+ / __ \/ __ \/ __/ __/  |/  /___  _______
+/ /_/ / /_/ / _// _// /|_/ // _ \/ __/ _ \
+\____/\____/_/ /___/_/  /_(_)___/_/  \_, /  OOFEM ver.
+                                    /___/   Copyright (C) 1994-2025 Borek Patzak
+################################################################################
+Git URL:https://github.com/oofem/oofem,
+    branch:, hash:v3.0
+
+
+Starting analysis on: Wed Dec  2 10:48:50 2026
+
+KStruct - modal XZ - SI N m kg s
+
+Output for time 1.000e+00
+
+
+
+Eigen Values (Omega^2) are:
+-----------------
+ 4.00000000e+01
+
+
+Output for eigen value no.  1.000e+00
+Printing eigen vector no. 1, corresponding eigen value is  4.00000000e+01
+
+Node           1 (       1):
+  dof 1   d  1.56250000e-05
+  dof 3   d  0.00000000e+00
+  dof 5   d  0.00000000e+00
+Node           2 (       2):
+  dof 1   d  0.00000000e+00
+  dof 3   d  0.00000000e+00
+  dof 5   d  0.00000000e+00
+
+User time consumed by solution step: 0.000 [s]
+
+
+Finishing analysis on: Wed Dec  2 10:48:50 2026
+
+Real time consumed: 000h:00m:00s
+User time consumed: 000h:00m:00s

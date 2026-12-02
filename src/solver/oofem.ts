@@ -1,3 +1,4 @@
+import { modalMass, modalSubspace, type ModalMass } from "./modalMass";
 import {
   loadPanelGeometry,
   tributaryForce,
@@ -38,6 +39,8 @@ import {
   nodalLoad,
   projectSchema,
   type Project,
+  type ModalCase,
+  type AnalysisCase,
 } from "../domain/model";
 import {
   actionVector,
@@ -162,11 +165,54 @@ const spatialDofs = [
 ] as const;
 const planarDofs = [spatialDofs[0], spatialDofs[2], spatialDofs[4]];
 
-export function exportOofem(project: Project, caseId: string): AnalysisInput {
+export interface ModalInput extends AnalysisInput {
+  modalCase: ModalCase;
+  sourceName: string;
+  mass: ModalMass;
+  roots: number;
+}
+
+export function exportOofemModal(project: Project, caseId: string): ModalInput {
   const p = projectSchema.parse(project);
-  const errors = analysisErrors(p);
+  const modalCase = p.modalCases?.find((item) => item.id === caseId);
+  if (!modalCase) throw new Error("Caso modal inexistente.");
+  const source = p.massSources?.find(
+    (item) => item.id === modalCase.massSourceId,
+  );
+  if (!source) throw new Error("Fonte de massa inexistente.");
+  const errors = analysisErrors(p, { modal: true });
   if (errors.length) throw new Error(errors.join("\n"));
-  const analysisCase = p.analysisCases.find((c) => c.id === caseId);
+  const mass = modalMass(p, source);
+  const options = { mass, requested: modalCase.modes, roots: 0 };
+  const input = buildOofem(p, caseId, options);
+  return {
+    ...input,
+    modalCase,
+    sourceName: source.name,
+    mass,
+    roots: options.roots,
+  };
+}
+
+export function exportOofem(project: Project, caseId: string): AnalysisInput {
+  return buildOofem(projectSchema.parse(project), caseId);
+}
+
+function buildOofem(
+  p: Project,
+  caseId: string,
+  modal?: { mass: ModalMass; requested: number; roots: number },
+): AnalysisInput {
+  const errors = modal ? [] : analysisErrors(p);
+  if (errors.length) throw new Error(errors.join("\n"));
+  const analysisCase: AnalysisCase | undefined = modal
+    ? {
+        id: caseId,
+        name: "Modal sem ações estáticas",
+        type: "linear-static",
+        factors: [],
+      }
+    : p.analysisCases.find((c) => c.id === caseId);
   if (!analysisCase) throw new Error("Caso de análise inexistente.");
   if (p.surfacePanels?.length) {
     const { deck, data } = exportPanels(p, analysisCase);
@@ -354,6 +400,7 @@ export function exportOofem(project: Project, caseId: string): AnalysisInput {
     memberElements,
     set,
     heatedSections,
+    modal?.mass.beamDensity,
   );
   const motions = caseMotions(p, analysisCase);
   for (const n of p.nodes) {
@@ -654,10 +701,45 @@ export function exportOofem(project: Project, caseId: string): AnalysisInput {
     set,
     bcs,
   );
+  const coupledConstraints = !!(
+    freeConstraints ||
+    floors.multipliers ||
+    [...supportRows.values()].some((rows) => rows.length)
+  );
+  const modalElements: string[] = [];
+  if (modal) {
+    if (coupledConstraints)
+      throw new Error(
+        "O modelo exige vínculos com multiplicadores de Lagrange, ainda não validados para a análise modal.",
+      );
+    modal.roots = modalSubspace(
+      p,
+      nodes,
+      elements,
+      modal.mass,
+      modal.requested,
+    );
+    for (const [id, mass] of modal.mass.nodalMass) {
+      const components = (
+        spatial ? ([1, 2, 3] as const) : ([1, 3] as const)
+      ).map((dof) => ({ dof, value: mass[coordinates[dof - 1]] }));
+      if (!components.some(({ value }) => value > 0)) continue;
+      const number =
+        elements.length + springs.length + modalElements.length + 1;
+      modalElements.push(
+        `LumpedMass ${number} nodes 1 ${nodeNumber(id)} crossSect 1 dofs ${components.length} ${components.map(({ dof }) => dof).join(" ")} components ${components.length} ${components.map(({ value }) => value).join(" ")}`,
+      );
+    }
+    for (const n of p.nodes) explicitDofs.add(nodeNumber(n.id));
+  }
   const counts = {
     node:
       nodes.length + Number(hasGroundSprings) + foundations.auxiliary.length,
-    element: elements.length + springs.length + foundations.elements.length,
+    element:
+      elements.length +
+      springs.length +
+      foundations.elements.length +
+      modalElements.length,
     section: properties.sections.length,
   };
   const floor = pair
@@ -665,19 +747,21 @@ export function exportOofem(project: Project, caseId: string): AnalysisInput {
     : undefined;
   const deck = [
     "analysis.out",
-    floor
-      ? "KStruct - coupled floor - SI N m kg s"
-      : `KStruct - linear static ${spatial ? "XYZ" : "XZ"} - SI N m kg s - Euler Bernoulli`,
+    modal
+      ? `KStruct - modal ${spatial ? "XYZ" : "XZ"} - SI N m kg s`
+      : floor
+        ? "KStruct - coupled floor - SI N m kg s"
+        : `KStruct - linear static ${spatial ? "XYZ" : "XZ"} - SI N m kg s - Euler Bernoulli`,
     // Additional prescribed directions introduce Lagrange multipliers. GMRES
     // can solve that indefinite system even with a zero diagonal pivot.
-    "StaticStructural nsteps 1 deltat 1" +
-      (freeConstraints ||
-      floors.multipliers ||
-      [...supportRows.values()].some((rows) => rows.length)
-        ? " lstype 1 smtype 2 stype 1 lstol 1e-12 lsiter 2000"
-        : ""),
+    modal
+      ? `EigenValueDynamic nroot ${modal.roots} rtolv 1e-10`
+      : "StaticStructural nsteps 1 deltat 1" +
+        (coupledConstraints
+          ? " lstype 1 smtype 2 stype 1 lstol 1e-12 lsiter 2000"
+          : ""),
     spatial ? "domain 3dShell" : "domain 2dBeam",
-    "OutputManager tstep_all dofman_all element_all",
+    "OutputManager tstep_all dofman_all" + (modal ? "" : " element_all"),
     `ndofman ${counts.node + (floor?.nodes.length ?? 0)} nelem ${counts.element + (floor?.elements.length ?? 0)} ncrosssect ${counts.section + (floor?.sections.length ?? 0)} nmat ${properties.materials.length} nbc ${bcs.length} nic 0 nltf 1 nset ${sets.length}`,
     ...nodes.map((n) => {
       const floor = floors.records.get(n.number);
@@ -714,6 +798,7 @@ export function exportOofem(project: Project, caseId: string): AnalysisInput {
     }),
     ...springs,
     ...foundations.elements,
+    ...modalElements,
     ...(floor?.elements ?? []),
     ...properties.sections,
     ...(floor?.sections ?? []),

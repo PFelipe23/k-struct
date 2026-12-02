@@ -31,3 +31,7 @@ Abra o modelo e clique em **Analisar**. Em **Resultados dos painéis espaciais**
 ## Pórtico com painel de carga
 
 Abra o exemplo e clique em **PC1 · Painel de carga**. O painel mede 6 × 4 m e aplica −5 kN/m² em Z. Em **Duas direções**, V1 e V3 recebem −40 kN cada, e V2 e V4 recebem −20 kN cada. Expanda **Cargas lineares por trecho** para consultar os valores ao longo das vigas. Em **Uma direção · vão AD**, V1 e V3 passam a receber −60 kN cada. Aplique e clique em **Analisar** para conferir os +30 kN em cada um dos quatro apoios. [Projeto](portico-painel-de-carga.kstruct.json) · [Referência analítica](../docs/VALIDATION.md#ks-47--distribuição-de-cargas-de-painel-às-vigas)
+
+## Vibração livre
+
+Abra o [oscilador de 1.000 kg](oscilador-modal.kstruct.json) ou o [pórtico de dois pavimentos](portico-modal.kstruct.json) no KStruct desktop. Em **Análise → Análise modal**, selecione **Vibração livre** e clique em **Calcular modos**. O oscilador tem f ≈ 1,00658 Hz. O pórtico tem f₁ ≈ 0,62205 Hz e f₂ ≈ 1,62856 Hz. Selecione um modo para ver a projeção e as componentes pelos IDs dos nós. [Referências analíticas e tolerâncias](../docs/VALIDATION.md#ks-54--análise-modal)

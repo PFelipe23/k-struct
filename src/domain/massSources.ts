@@ -28,6 +28,7 @@ export interface MassSourceInventory {
   levels: { id: string; name: string; mass: MassVector }[];
   total: MassVector;
   warnings: string[];
+  incompatible: string[];
 }
 
 const vector = (value = 0): MassVector => ({ x: value, y: value, z: value });
@@ -136,10 +137,16 @@ export function massSourceInventory(
 ): MassSourceInventory {
   const entries: MassEntry[] = [],
     warnings: string[] = [],
+    incompatible: string[] = [],
     axis = axisName(source.gravityAxis),
     nodes = new Map(project.nodes.map((node) => [node.id, node])),
     materials = new Map(project.materials.map((material) => [material.id, material])),
     sections = new Map(project.sections.map((section) => [section.id, section]));
+
+  const incompatibleMass = (message: string) => {
+    warnings.push(message);
+    incompatible.push(message);
+  };
 
   if (source.includeMemberDensity)
     for (const member of project.members) {
@@ -211,14 +218,14 @@ export function massSourceInventory(
     const autoDirection = pattern.selfWeight.direction;
     const autoAxis = autoDirection[1].toLowerCase();
     if (pattern.selfWeight.enabled && autoAxis !== axis)
-      warnings.push(`${patternName} · peso próprio em ${autoDirection} não corresponde ao eixo ${source.gravityAxis} escolhido; não incluído.`);
+      incompatibleMass(`${patternName} · peso próprio em ${autoDirection} não corresponde ao eixo ${source.gravityAxis} escolhido; não incluído.`);
     else if (pattern.selfWeight.enabled) {
       const repeated = new Map(entries.filter((entry) => entry.origin === "material" && entry.mass.x > 0).map((entry) => [entry.id, entry]));
       for (const entry of repeated.values())
         warnings.push(`${patternName} · peso próprio automático reutiliza densidades já incluídas: ${entry.objectName} (${entry.objectId}). Confira a contribuição repetida.`);
       for (const item of auto.members) {
         const amount = scalarMass(item[`total${source.gravityAxis}` as "totalX" | "totalY" | "totalZ"] * factor.factor, source);
-        if (amount === null) warnings.push(`${patternName} · peso próprio de ${item.memberName} atua contra a gravidade da fonte.`);
+        if (amount === null) incompatibleMass(`${patternName} · peso próprio de ${item.memberName} atua contra a gravidade da fonte.`);
         else {
           const member = project.members.find((candidate) => candidate.id === item.memberId)!;
           const line = memberAxis(member, nodes.get(member.start)!, nodes.get(member.end)!);
@@ -235,7 +242,7 @@ export function massSourceInventory(
         const amount = scalarMass(item.totalZ * factor.factor, source),
           slab = project.slabs.find((candidate) => candidate.id === item.slabId),
           level = slab && project.guides.z.find((candidate) => candidate.id === slab.levelId);
-        if (amount === null) warnings.push(`${patternName} · peso próprio de ${item.slabName} atua contra a gravidade da fonte.`);
+        if (amount === null) incompatibleMass(`${patternName} · peso próprio de ${item.slabName} atua contra a gravidade da fonte.`);
         else if (level) entries.push(...massAtLevel(project, {
           id: `pattern/${pattern.id}/selfweight/slab/${item.slabId}`,
           name: `${patternName} · ${item.slabName}`,
@@ -247,7 +254,7 @@ export function massSourceInventory(
       for (const item of auto.panels) {
         const total = item.total[axis] * factor.factor, amount = scalarMass(total, source),
           panel = project.surfacePanels?.find((candidate) => candidate.id === item.id);
-        if (amount === null) warnings.push(`${patternName} · peso próprio de ${item.name} atua contra a gravidade da fonte.`);
+        if (amount === null) incompatibleMass(`${patternName} · peso próprio de ${item.name} atua contra a gravidade da fonte.`);
         else if (panel) {
           const geometry = panelGeometry(panel), z = (geometry.corners.A.z + geometry.corners.B.z + geometry.corners.C.z + geometry.corners.D.z) / 4;
           entries.push(...massAtLevel(project, {
@@ -267,7 +274,7 @@ export function massSourceInventory(
       const force = load[axis === "x" ? "fx" : axis === "y" ? "fy" : "fz"] * factor.factor;
       if (force) {
         const amount = scalarMass(force, source);
-        if (amount === null) warnings.push(`${patternName} · carga nodal em ${node.name} atua contra a gravidade da fonte; não incluída.`);
+        if (amount === null) incompatibleMass(`${patternName} · carga nodal em ${node.name} atua contra a gravidade da fonte; não incluída.`);
         else entries.push(...massAtLevel(project, {
           id: `pattern/${pattern.id}/nodal/${node.id}`,
           name: `${patternName} · ${node.name}`,
@@ -290,7 +297,7 @@ export function massSourceInventory(
         force = component * line.span * factor.factor;
       if (force) {
         const amount = scalarMass(force, source);
-        if (amount === null) warnings.push(`${patternName} · carga uniforme em ${member.name} atua contra a gravidade da fonte; não incluída.`);
+        if (amount === null) incompatibleMass(`${patternName} · carga uniforme em ${member.name} atua contra a gravidade da fonte; não incluída.`);
         else entries.push(...massAtLevel(project, {
           id: `pattern/${pattern.id}/uniform/${member.id}`,
           name: `${patternName} · ${member.name}`,
@@ -309,13 +316,13 @@ export function massSourceInventory(
       const panel = project.loadPanels?.find((item) => item.id === load.panelId);
       if (!panel) continue;
       if (load.axis.toLowerCase() !== axis) {
-        warnings.push(`${patternName} · carga do painel ${panel.name} atua em ${load.axis}, não no eixo ${source.gravityAxis} da fonte; não incluída.`);
+        incompatibleMass(`${patternName} · carga do painel ${panel.name} atua em ${load.axis}, não no eixo ${source.gravityAxis} da fonte; não incluída.`);
         continue;
       }
       const geometry = loadPanelGeometry(project, panel),
         amount = scalarMass(load.pressure * geometry.area * factor.factor, source),
         z = geometry.center.z;
-      if (amount === null) warnings.push(`${patternName} · carga do painel ${panel.name} atua contra a gravidade da fonte; não incluída.`);
+      if (amount === null) incompatibleMass(`${patternName} · carga do painel ${panel.name} atua contra a gravidade da fonte; não incluída.`);
       else entries.push(...massAtLevel(project, {
         id: `pattern/${pattern.id}/tributary/${panel.id}`,
         name: `${patternName} · ${panel.name}`,
@@ -326,7 +333,7 @@ export function massSourceInventory(
     }
 
     if (pattern.points?.length || pattern.distributed?.length || pattern.pressure.length || pattern.panelActions?.length || pattern.prescribed?.length)
-      warnings.push(`${patternName} · cargas concentradas/distribuídas por trecho, pressões, painéis de carga e movimentos prescritos não são convertidos nesta versão; confira as parcelas incompatíveis.`);
+      incompatibleMass(`${patternName} · cargas concentradas/distribuídas por trecho, pressões, painéis de carga e movimentos prescritos não são convertidos nesta versão; confira as parcelas incompatíveis.`);
   }
 
   if (project.loadPanels?.length)
@@ -352,5 +359,6 @@ export function massSourceInventory(
     levels: project.guides.z.map((level) => ({ id: level.id, name: level.name, mass: byLevel.get(level.id)! })),
     total,
     warnings: [...new Set(warnings)],
+    incompatible: [...new Set(incompatible)],
   };
 }

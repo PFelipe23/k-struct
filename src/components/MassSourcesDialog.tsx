@@ -50,7 +50,7 @@ export default function MassSourcesDialog({
   }
 
   return <dialog ref={ref} className="mass-source-dialog" aria-labelledby="mass-source-title">
-    <header className="dialog-header"><div><h2 id="mass-source-title">Fontes de massa</h2><p>Composição auditável para futuras análises dinâmicas. A análise estática atual não é alterada.</p></div><button onClick={() => ref.current?.close()} aria-label="Fechar">×</button></header>
+    <header className="dialog-header"><div><h2 id="mass-source-title">Fontes de massa</h2><p>Cadastre massas por material, nó ou padrão de carga para usar nos casos modais.</p></div><button onClick={() => ref.current?.close()} aria-label="Fechar">×</button></header>
     <div className="mass-source-content">
       <section className="mass-source-list" aria-label="Fontes cadastradas">
         <button className="secondary" onClick={add}><Plus size={16}/> Nova fonte</button>

@@ -813,3 +813,18 @@ Validação local em 29/11/2026: `npm run check` aprovou 282 testes e ignorou 16
 A suíte KS-53 também verifica fator fracionário, pavimentos sem massa, conversão da resultante de carga tributária (equivalente à carga distribuída às vigas), painel de carga sem contribuição própria, múltiplas fontes persistidas e preservação da revisão da análise estática ao editar apenas fontes.
 
 Ensaio OOFEM 3.0 executado em 29/11: a viga biapoiada de 6 m, sob −10 kN/m, manteve exatamente as mesmas reações e deslocamentos antes/depois do cadastro de uma fonte. A soma das reações verticais foi +60.000 N, conferida por equilíbrio. O ensaio condicional está em tests/massSources.test.ts; sua execução com OOFEM_BIN e a pasta lib do runtime no PATH aprovou os 8 testes da fonte de massa.
+
+## KS-54 — Análise modal
+
+O exemplo `tests/sm/eigen_beam2d.in` do OOFEM fixado rodou com o binário 3.0 antes de definir o exportador. As duas primeiras raízes foram 2.853,78785 s⁻² e 45.662,0130 s⁻². O caso mínimo com uma mola de 40.000 N/m e uma massa de 1.000 kg retornou λ = 40 s⁻², ω = 6,32455532 rad/s, f = 1,00658424 Hz, T = 0,99345883 s e UX normalizado = 1 no nó M1. A frequência com 4.000 kg foi metade da inicial. O apoio oblíquo com cossenos (0,6; 0,8) e massas X/Z de 1.000/2.000 kg devolveu λ = 24,3902439 s⁻². Com a massa em X zerada, devolveu 31,25 s⁻².
+
+O pórtico de cisalhamento usa dois pilares de 3 m em série, rotações e translações verticais contidas nos pavimentos, base fixa e massa horizontal de 1.000 kg em cada pavimento. A rigidez lateral de cada trecho é (12EI/L^3 = 40.000\ \mathrm{N/m}). Cada pilar possui 0,30 kg de massa consistente, pequena frente à massa de pavimento. A idealização independente concentra a massa nos dois pavimentos, com (K/k = [[2,-1],[-1,1]]). Com o OOFEM, os valores são:
+
+| Modo | λ analítico (s⁻²) | λ OOFEM (s⁻²) | f OOFEM (Hz) | T OOFEM (s) |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 15,27864045 | 15,2759408 | 0,62204831 | 1,60759218 |
+| 2 | 104,72135955 | 104,704863 | 1,62855923 | 0,61403969 |
+
+O teste confere cada autovalor e (\|K\phi - \lambda M\phi\|/(\lambda m\|\phi\|)) nas duas translações horizontais, dentro de (5\times10^{-4}). Também cobre os modos vizinhos 40 e 40,00004 s⁻², os eixos de flexão de Beam3d e a equivalência entre densidade e carga gravitacional uniforme convertida em massa. Entradas com massa singular, massa nula ou modo rígido recebem diagnóstico e saídas sem convergência ou com autovalor negativo são recusadas.
+
+A suíte de navegador percorre cadastro, execução, consulta da forma, salvamento, reabertura e cancelamento pelo canal IPC. Confere também a rejeição de uma resposta atrasada após quadruplicar a fonte de massa. Com `OOFEM_BIN`, os testes passam a entrada modal pelo OOFEM 3.0 real. [Exemplos de projeto](../examples/README.md#vibração-livre)
