@@ -828,3 +828,18 @@ O pórtico de cisalhamento usa dois pilares de 3 m em série, rotações e trans
 O teste confere cada autovalor e $\|K\phi - \lambda M\phi\|/(\lambda m\|\phi\|)$ nas duas translações horizontais, dentro de $5\times10^{-4}$. Também cobre os modos vizinhos 40 e 40,00004 s⁻², os eixos de flexão de Beam3d e a equivalência entre densidade e carga gravitacional uniforme convertida em massa. Entradas com massa singular, massa nula ou modo rígido recebem diagnóstico e saídas sem convergência ou com autovalor negativo são recusadas.
 
 A suíte de navegador percorre cadastro, execução, consulta da forma, salvamento, reabertura e cancelamento pelo canal IPC. Confere também a rejeição de uma resposta atrasada após quadruplicar a fonte de massa. Com `OOFEM_BIN`, os testes passam a entrada modal pelo OOFEM 3.0 real. [Exemplos de projeto](../examples/README.md#vibração-livre)
+
+## KS-55 — Participação e massa efetiva
+
+A suíte usa as formas calculadas pelo OOFEM 3.0. No oscilador de 1.000 kg e 40.000 N/m, a massa efetiva em X é 1.000 kg e a cobertura é 100%. A direção Z tem massa ativa nula. No apoio oblíquo com cossenos (0,6; 0,8) e massas globais 1.000/2.000 kg, a projeção em X dá massa ativa de 590,4 kg, parcela DᵀMD de 870,4 kg e termo cruzado de −460,8 kg. A soma recupera os 1.000 kg da referência em X.
+
+Para o pórtico da KS-54, a idealização de dois graus de liberdade tem massas de pavimento de 1.000 kg e rigidezes de andar de 40.000 N/m. As frações independentes são ½ ± 1/√5. A massa consistente de 0,30 kg por barra e os graus de malha intermediários permanecem no OOFEM. A massa ativa do modelo de elementos finitos é 2.000,57643 kg e a referência é 2.000,60000 kg.
+
+| Modo | f (Hz) | Γ | Massa efetiva (kg) | Individual | Acumulado |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 0,62204831 | 2,17093417 | 1.894,88790 | 94,71710% | 94,71710% |
+| 2 | 1,62855923 | −1,34174156 | 105,60045 | 5,27850% | 99,99560% |
+
+A tolerância sobre as frações da idealização é 5 × 10⁻⁴, equivalente a 0,05 ponto percentual. O teste confere também a inversão de Γ e a invariância da massa efetiva, a ortogonalidade em massa com extremidade excêntrica e a soma de modos repetidos. Para Beam3d, confere a massa consistente em translação uniforme e a inércia polar de um subelemento por integração analítica.
+
+No navegador, a seleção do segundo modo aciona a animação em planta e perspectiva. Pausar conserva o modo, a vista, o azimute e a posição dos nós na fase atual. A ampliação desloca a forma com a referência gráfica fixa. Ao salvar o caso com um modo, a animação anterior é descartada. A nova execução exibe o déficit para 95%, que deixa de ser indicado quando o critério cai a 94%.

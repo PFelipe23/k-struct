@@ -7,120 +7,20 @@ import {
   type ModalCase,
   type Project,
 } from "../domain/model";
-import { planeCoordinates, type PlaneKind } from "../domain/geometry";
+import type { Coordinate } from "../domain/geometry";
+import {
+  modalParticipation,
+  repeatedModeGroups,
+} from "../solver/modalParticipation";
+import ModalShape from "./ModalShape";
 import { exportOofemModal, type ModalInput } from "../solver/oofem";
-import type { ModalResult, Mode } from "../solver/modalResult";
+import type { ModalResult } from "../solver/modalResult";
 import { desktop } from "../solver/desktop";
 
 const format = new Intl.NumberFormat("pt-BR", {
   maximumSignificantDigits: 8,
   useGrouping: false,
 });
-
-function ModeShape({ result, mode }: { result: ModalResult; mode: Mode }) {
-  const [plane, setPlane] = useState<PlaneKind>("XZ");
-  const { input } = result;
-  const [u, v] = planeCoordinates[plane];
-  const magnification = 0.18 * result.length;
-  const points = new Map(
-    input.nodes.map((node) => {
-      const shape = mode.shape[node.number];
-      const point = {
-        u: node[u],
-        v: node[v],
-        du: node[u] + magnification * shape[`u${u}`],
-        dv: node[v] + magnification * shape[`u${v}`],
-      };
-      return [node.number, point];
-    }),
-  );
-  let minU = input.nodes[0][u],
-    maxU = minU,
-    minV = input.nodes[0][v],
-    maxV = minV;
-  for (const { u, v, du, dv } of points.values()) {
-    minU = Math.min(minU, u, du);
-    maxU = Math.max(maxU, u, du);
-    minV = Math.min(minV, v, dv);
-    maxV = Math.max(maxV, v, dv);
-  }
-  const h = (maxU - minU) / 460,
-    w = (maxV - minV) / 190;
-  const scale = 1 / Math.max(h, w, result.length / 500);
-  const x = (value: number) => 250 + (value - (minU + maxU) / 2) * scale;
-  const y = (value: number) => 115 - (value - (minV + maxV) / 2) * scale;
-  return (
-    <div>
-      {input.project.mode === "spatial" && (
-        <label>
-          Plano de projeção{" "}
-          <select
-            value={plane}
-            onChange={(e) => setPlane(e.target.value as PlaneKind)}
-          >
-            {(["XY", "XZ", "YZ"] as const).map((name) => (
-              <option key={name}>{name}</option>
-            ))}
-          </select>
-        </label>
-      )}
-      <svg
-        className="modal-shape"
-        role="img"
-        aria-label={`Forma modal ${mode.number} no plano ${plane}`}
-        viewBox="0 0 500 230"
-      >
-        <g className="modal-shape-reference">
-          {input.elements.map(({ number, start, end }) => {
-            const a = points.get(start)!,
-              b = points.get(end)!;
-            return (
-              <line
-                key={number}
-                x1={x(a.u)}
-                y1={y(a.v)}
-                x2={x(b.u)}
-                y2={y(b.v)}
-              />
-            );
-          })}
-        </g>
-        <g className="modal-shape-displacement">
-          {input.elements.map(({ number, start, end }) => {
-            const a = points.get(start)!,
-              b = points.get(end)!;
-            return (
-              <line
-                key={number}
-                x1={x(a.du)}
-                y1={y(a.dv)}
-                x2={x(b.du)}
-                y2={y(b.dv)}
-              />
-            );
-          })}
-          {input.nodes
-            .filter((n) => n.objectId)
-            .map(({ number }) => {
-              const p = points.get(number)!;
-              return (
-                <g key={number}>
-                  <line
-                    className="modal-shape-reference"
-                    x1={x(p.u)}
-                    y1={y(p.v)}
-                    x2={x(p.du)}
-                    y2={y(p.dv)}
-                  />
-                  <circle cx={x(p.du)} cy={y(p.dv)} r="3" />
-                </g>
-              );
-            })}
-        </g>
-      </svg>
-    </div>
-  );
-}
 
 export default function ModalAnalysisDialog({
   project,
@@ -161,6 +61,9 @@ export default function ModalAnalysisDialog({
       newCase(),
   );
   const [selectedMode, setSelectedMode] = useState(1);
+  const [playing, setPlaying] = useState(false);
+  const [axis, setAxis] = useState<Coordinate>("x");
+  const [coverageText, setCoverageText] = useState("95");
   const [error, setError] = useState("");
   useLayoutEffect(() => {
     ref.current?.showModal();
@@ -195,6 +98,35 @@ export default function ModalAnalysisDialog({
   const shown = unchanged && result?.input.caseId === draft.id ? result : null;
   const mode =
     shown?.modes.find((m) => m.number === selectedMode) ?? shown?.modes[0];
+
+  const participation = useMemo(() => {
+    if (!shown) return null;
+    try {
+      return { directions: modalParticipation(shown) };
+    } catch (reason) {
+      return {
+        error: reason instanceof Error ? reason.message : String(reason),
+      };
+    }
+  }, [shown]);
+  const direction =
+    participation?.directions?.find((item) => item.axis === axis) ??
+    participation?.directions?.[0];
+  const coverageTarget = Number(coverageText);
+  const validTarget =
+    coverageText !== "" && coverageTarget >= 0 && coverageTarget <= 100;
+  const covered = direction?.coverage != null ? 100 * direction.coverage : null;
+  const deficit =
+    validTarget && covered !== null
+      ? Math.max(0, coverageTarget - covered)
+      : null;
+  const groups = shown ? repeatedModeGroups(shown) : [];
+  const percent = (ratio: number | null | undefined) =>
+    ratio == null ? "—" : `${format.format(100 * ratio)}%`;
+  function selectMode(number: number) {
+    setSelectedMode(number);
+    setPlaying(true);
+  }
 
   function change(patch: Partial<ModalCase>) {
     setDraft((current) => ({ ...current, ...patch }));
@@ -346,6 +278,7 @@ export default function ModalAnalysisDialog({
           onClick={() => {
             if (preview?.input) {
               setSelectedMode(1);
+              setPlaying(false);
               onRun(preview.input);
             }
           }}
@@ -367,41 +300,154 @@ export default function ModalAnalysisDialog({
             ) · revisão {shown.revision} · {shown.modes.length} de{" "}
             {shown.input.modalCase.modes} modos · {shown.solver}
           </p>
-          <table className="modal-results-table">
-            <thead>
-              <tr>
-                <th>Modo</th>
-                <th>λ (s⁻²)</th>
-                <th>ω (rad/s)</th>
-                <th>f (Hz)</th>
-                <th>T (s)</th>
-              </tr>
-            </thead>
-            <tbody>
-              {shown.modes.map((m) => (
-                <tr key={m.number}>
-                  <td>
-                    <button
-                      aria-pressed={m.number === mode.number}
-                      onClick={() => setSelectedMode(m.number)}
-                    >
-                      Modo {m.number}
-                    </button>
-                  </td>
-                  {[m.eigenvalue, m.omega, m.frequency, m.period].map(
-                    (v, i) => (
-                      <td key={i}>{format.format(v)}</td>
-                    ),
+          {participation?.error && <p role="alert">{participation.error}</p>}
+          {direction && (
+            <>
+              <div className="modal-view-controls">
+                <label>
+                  Direção de excitação{" "}
+                  <select
+                    value={direction.axis}
+                    onChange={(event) =>
+                      setAxis(event.target.value as Coordinate)
+                    }
+                  >
+                    {participation?.directions?.map(({ axis }) => (
+                      <option key={axis} value={axis}>
+                        {axis.toUpperCase()}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Cobertura desejada (%){" "}
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    step="any"
+                    value={coverageText}
+                    onChange={(event) => setCoverageText(event.target.value)}
+                  />
+                </label>
+              </div>
+              {covered === null ? (
+                <p>
+                  Massa ativa nula em {direction.axis.toUpperCase()}. A
+                  cobertura é indefinida.
+                </p>
+              ) : (
+                <p>
+                  Cobertura em {direction.axis.toUpperCase()} ·{" "}
+                  {format.format(covered)}% da massa ativa
+                </p>
+              )}
+              {!validTarget && (
+                <p role="alert">Informe uma cobertura de 0 a 100%.</p>
+              )}
+              {deficit !== null && deficit > 1e-8 && (
+                <p role="alert" className="launch-error">
+                  Cobertura insuficiente. Faltam {format.format(deficit)} pontos
+                  percentuais para {format.format(coverageTarget)}%.
+                </p>
+              )}
+              {covered !== null && covered > 100 + 1e-5 && (
+                <p role="alert">
+                  A soma excede 100%. Confira a ortogonalidade das formas
+                  retornadas, em especial nos modos repetidos.
+                </p>
+              )}
+              <details>
+                <summary>
+                  Massa ativa {format.format(direction.denominator)} kg ·
+                  referência {format.format(direction.reference)} kg
+                </summary>
+                <p>
+                  Os percentuais usam rᵀMr nos graus livres. Os vínculos
+                  transferem a influência para os nós dependentes. A referência
+                  usa translação uniforme em todos os nós.
+                </p>
+                <p>
+                  Parcela quadrática fora da influência ativa{" "}
+                  {format.format(direction.restricted)} kg · termo cruzado{" "}
+                  {format.format(direction.interaction)} kg. As duas parcelas
+                  somadas à massa ativa recompõem a referência.
+                </p>
+              </details>
+            </>
+          )}
+          {!!groups.length && (
+            <p>
+              Modos repetidos ou quase repetidos:{" "}
+              {groups.map((group) => group.join(" e ")).join(", ")}. A
+              participação individual pode variar com a base modal. Para modos
+              repetidos ortogonais em massa, compare a soma do grupo.
+            </p>
+          )}
+          <div className="modal-table-scroll">
+            <table className="modal-results-table">
+              <thead>
+                <tr>
+                  <th>Modo</th>
+                  <th>λ (s⁻²)</th>
+                  <th>ω (rad/s)</th>
+                  <th>f (Hz)</th>
+                  <th>T (s)</th>
+                  {direction && (
+                    <>
+                      <th>mᵢ (kg)</th>
+                      <th>Γ</th>
+                      <th>Massa efetiva (kg)</th>
+                      <th>Individual</th>
+                      <th>Acumulado</th>
+                    </>
                   )}
                 </tr>
-              ))}
-            </tbody>
-          </table>
-          <ModeShape result={shown} mode={mode} />
+              </thead>
+              <tbody>
+                {shown.modes.map((m, index) => {
+                  const row = direction?.rows[index];
+                  return (
+                    <tr
+                      key={m.number}
+                      onClick={() => selectMode(m.number)}
+                      className="modal-mode-row"
+                    >
+                      <td>
+                        <button aria-pressed={m.number === mode.number}>
+                          Modo {m.number}
+                        </button>
+                      </td>
+                      {[m.eigenvalue, m.omega, m.frequency, m.period].map(
+                        (v, i) => (
+                          <td key={i}>{format.format(v)}</td>
+                        ),
+                      )}
+                      {row && (
+                        <>
+                          <td>{format.format(row.generalizedMass)}</td>
+                          <td>{format.format(row.factor)}</td>
+                          <td>{format.format(row.effective)}</td>
+                          <td>{percent(row.ratio)}</td>
+                          <td>{percent(row.accumulated)}</td>
+                        </>
+                      )}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <ModalShape
+            result={shown}
+            mode={mode}
+            playing={playing}
+            setPlaying={setPlaying}
+          />
           <p>
             Geometria inicial tracejada. A forma é relativa, com sinal
             arbitrário. Normalização pelo maior componente de (u/L, θ), com L ={" "}
-            {format.format(shown.length)} m.
+            {format.format(shown.length)} m. O período da animação é gráfico.
           </p>
           <details>
             <summary>Componentes normalizadas por nó físico</summary>

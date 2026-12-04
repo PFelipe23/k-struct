@@ -2966,3 +2966,10 @@ button.primary {
 .modal-results-table { width: 100%; border-collapse: collapse; text-align: right; font-variant-numeric: tabular-nums; }
 .modal-results-table :is(th, td) { padding: 0.35rem 0.5rem; border-bottom: 1px solid var(--line); }
 .modal-results-table :is(th, td):first-child { text-align: left; }
+.modal-view-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1rem; margin-block: 0.65rem; }
+.modal-view-controls label { display: inline-flex; align-items: center; gap: 0.35rem; }
+.modal-view-controls input[type="number"] { width: 5.5em; }
+.modal-view-controls input[type="range"] { width: 8em; }
+.modal-table-scroll { overflow: auto; }
+.modal-mode-row { cursor: pointer; }
+.modal-mode-row:has(button[aria-pressed="true"]) { background: var(--selected-bg); }

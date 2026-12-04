@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { parseProject, serializeProject } from "../../src/domain/model";
 import { openProjectInBrowser } from "../fixtures/open-project";
-import { oscillator } from "../fixtures/modal";
+import { oscillator, shearFrame } from "../fixtures/modal";
 import { runDeckWithLog } from "../fixtures/solve-oofem";
 
 type BrowserWithModal = Window & {
@@ -10,16 +10,18 @@ type BrowserWithModal = Window & {
   isTauri: boolean;
 };
 
-async function nativeModal(page: Page) {
+async function nativeModal(page: Page, frame = false) {
   const fixture = await readFile(
     new URL("../fixtures/modal-oofem.txt", import.meta.url),
     "utf8",
   );
   await page.exposeFunction("runModalFixture", (deck: string) => {
-    expect(deck).toContain("EigenValueDynamic nroot 1");
-    expect(deck).toMatch(
-      /LumpedMass \d+ nodes 1 1 crossSect 1 dofs 2 1 3 components 2 1000 0/,
-    );
+    expect(deck).toMatch(/EigenValueDynamic nroot [12]/);
+    if (frame) expect(deck).toContain("Beam3d ");
+    else
+      expect(deck).toMatch(
+        /LumpedMass \d+ nodes 1 1 crossSect 1 dofs 2 1 3 components 2 1000 0/,
+      );
     return process.env.OOFEM_BIN
       ? runDeckWithLog(deck, process.env.OOFEM_BIN)
       : {
@@ -132,6 +134,15 @@ test("cadastra, calcula e reabre o caso modal com a fonte e a forma rastreadas",
   await expect(
     results.getByRole("img", { name: "Forma modal 1 no plano XZ" }),
   ).toBeVisible();
+  await expect(results).toContainText("Cobertura em X · 100%");
+  const direction = results.getByRole("combobox", {
+    name: "Direção de excitação",
+  });
+  await direction.selectOption("z");
+  await expect(results).toContainText(
+    "Massa ativa nula em Z. A cobertura é indefinida.",
+  );
+  await direction.selectOption("x");
   await results.getByText("Componentes normalizadas por nó físico").click();
   await expect(
     results.getByRole("row").filter({ hasText: "(M1)" }),
@@ -199,4 +210,83 @@ test("cancela pelo runner e descarta uma resposta após editar a fonte de massa"
   await expect(
     ui.getByRole("region", { name: "Resultados modais" }),
   ).toHaveCount(0);
+});
+
+test("anima o modo selecionado em perspectiva e aponta déficit de cobertura", async ({
+  page,
+}) => {
+  test.skip(
+    !process.env.OOFEM_BIN,
+    "Configure OOFEM_BIN para o pórtico modal real.",
+  );
+  await nativeModal(page, true);
+  await page.goto("/");
+  const project = shearFrame();
+  project.mode = "spatial";
+  for (const node of project.nodes)
+    node.restraints.uy = node.restraints.rx = node.restraints.rz = true;
+  await openProjectInBrowser(
+    page,
+    "portico.kstruct.json",
+    serializeProject(project),
+  );
+  await openModal(page);
+  const ui = dialog(page);
+  const result = ui.getByRole("region", { name: "Resultados modais" });
+  const calculate = button(page, "Calcular modos");
+  const run = async () => {
+    await calculate.click();
+    await expect(button(page, "Cancelar análise modal")).toBeEnabled();
+    await page.evaluate(async () =>
+      (window as unknown as BrowserWithModal).completeModal?.(),
+    );
+    await expect(ui.getByRole("status")).toHaveText("Análise modal concluída.");
+  };
+  await run();
+  const mode = button(page, "Modo 2");
+  await mode.click();
+  await expect(mode).toHaveAttribute("aria-pressed", "true");
+  const projection = result.getByRole("combobox", { name: "Vista da forma" });
+  await projection.selectOption("XY");
+  await expect(
+    result.getByRole("img", { name: "Forma modal 2 no plano XY" }),
+  ).toBeVisible();
+  await projection.selectOption("3D");
+  const shape = result.getByRole("img", {
+    name: "Forma modal 2 em perspectiva",
+  });
+  const lens = result.getByRole("slider", { name: "Azimute" });
+  await lens.press("ArrowRight");
+  const cameraBefore = await lens.inputValue();
+  const moving = shape.locator(".modal-shape-displacement circle").last();
+  const position = await moving.getAttribute("cx");
+  await expect.poll(() => moving.getAttribute("cx")).not.toBe(position);
+  await button(page, "Pausar animação").click();
+  await expect(mode).toHaveAttribute("aria-pressed", "true");
+  await expect(projection).toHaveValue("3D");
+  await expect(lens).toHaveValue(cameraBefore);
+  const paused = await moving.getAttribute("cx");
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+  await expect(moving).toHaveAttribute("cx", paused!);
+  const reference = shape.locator("path.modal-shape-reference");
+  const x = await reference.getAttribute("d");
+  await result.getByRole("slider", { name: "Ampliação gráfica" }).press("End");
+  await expect.poll(() => moving.getAttribute("cx")).not.toBe(paused);
+  await expect(reference).toHaveAttribute("d", x!);
+
+  await ui.getByLabel("Modos solicitados").fill("1");
+  await button(page, "Salvar caso modal").click();
+  await expect(result).toHaveCount(0);
+  await run();
+  const deficit = result.getByRole("alert");
+  await expect(deficit).toContainText("Cobertura insuficiente");
+  await result
+    .getByRole("spinbutton", { name: "Cobertura desejada (%)" })
+    .fill("94");
+  await expect(deficit).toHaveCount(0);
 });
