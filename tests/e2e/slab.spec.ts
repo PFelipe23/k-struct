@@ -818,7 +818,7 @@ test("lança painéis espaciais, salva, reabre e verifica a parede sob a laje em
             .schemaVersion,
       ),
     )
-    .toBe(34);
+    .toBe(35);
   expect(
     await page.evaluate(
       () =>
