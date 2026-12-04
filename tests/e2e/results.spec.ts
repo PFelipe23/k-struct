@@ -286,7 +286,7 @@ test("a tabela bloqueia o colapso da barra e aceita trocar os extremos em um lot
 
   const positions = () =>
     page.evaluate(() =>
-      JSON.parse(localStorage.getItem("kstruct.draft.v33")!).nodes.map(
+      JSON.parse(localStorage.getItem("kstruct.draft.v34")!).nodes.map(
         (n: { id: string; x: number }) => [n.id, n.x],
       ),
     );
@@ -1284,7 +1284,7 @@ test("gera ELU/ELS, revisa exclusões e edições, salva e usa a combinação na
   await page.getByRole("checkbox", { name: "ELU · Q1", exact: true }).check();
   await button("Aplicar definições").click();
   const stored = () =>
-    page.evaluate(() => JSON.parse(localStorage.getItem("kstruct.draft.v33")!));
+    page.evaluate(() => JSON.parse(localStorage.getItem("kstruct.draft.v34")!));
   await expect
     .poll(async () => (await stored()).resultCombinations.length)
     .toBe(4);
@@ -1748,7 +1748,7 @@ test("salva e reabre o corte físico, consulta os dois lados e invalida após ed
   await expect(total.getByRole("cell").nth(2)).toHaveText("15");
   await dialog.getByRole("button", { name: "Fechar" }).click();
   const stored = await page.evaluate(
-    () => localStorage.getItem("kstruct.draft.v33")!,
+    () => localStorage.getItem("kstruct.draft.v34")!,
   );
   const project = parseProject(stored);
   expect(project.sectionCuts![0]).toMatchObject({

@@ -1,0 +1,202 @@
+import { expect, test, type Page } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import { parseProject, serializeProject } from "../../src/domain/model";
+import { openProjectInBrowser } from "../fixtures/open-project";
+import { oscillator } from "../fixtures/modal";
+import { runDeckWithLog } from "../fixtures/solve-oofem";
+
+type BrowserWithModal = Window & {
+  completeModal?: () => Promise<void>;
+  isTauri: boolean;
+};
+
+async function nativeModal(page: Page) {
+  const fixture = await readFile(
+    new URL("../fixtures/modal-oofem.txt", import.meta.url),
+    "utf8",
+  );
+  await page.exposeFunction("runModalFixture", (deck: string) => {
+    expect(deck).toContain("EigenValueDynamic nroot 1");
+    expect(deck).toMatch(
+      /LumpedMass \d+ nodes 1 1 crossSect 1 dofs 2 1 3 components 2 1000 0/,
+    );
+    return process.env.OOFEM_BIN
+      ? runDeckWithLog(deck, process.env.OOFEM_BIN)
+      : {
+          output: fixture,
+          stdout:
+            "SubspaceIteration :: solveYourselfAt: Convergence reached for RTOL=0.000000000100000",
+        };
+  });
+  await page.addInitScript(() => {
+    let callbacks = 0;
+    let pending: ((cancelled: boolean) => Promise<void>) | null = null;
+    let activeId = "";
+    const w = window as unknown as BrowserWithModal & {
+      runModalFixture: (
+        deck: string,
+      ) => Promise<{ output: string; stdout: string }>;
+    };
+    Object.assign(w, {
+      isTauri: true,
+      completeModal: async () => {
+        await pending?.(false);
+      },
+      __TAURI_INTERNALS__: {
+        transformCallback: () => ++callbacks,
+        invoke: async (
+          command: string,
+          args: {
+            deck: string;
+            runId: string;
+            runContext: Record<string, string>;
+            response: { onmessage: (value: unknown) => void };
+          },
+        ) => {
+          if (command === "start_oofem") {
+            activeId = args.runContext.runId;
+            pending = async (cancelled) => {
+              pending = null;
+              const solved = cancelled
+                ? { output: null, stdout: "" }
+                : await w.runModalFixture(args.deck);
+              args.response.onmessage({
+                output: solved.output,
+                historyError: null,
+                log: {
+                  summary: {
+                    ...args.runContext,
+                    startedAt: Date.now(),
+                    durationMs: 1,
+                    status: cancelled ? "cancelled" : "completed",
+                    message: "OOFEM concluído.",
+                  },
+                  stdout: solved.stdout,
+                  stderr: "",
+                  logTruncated: false,
+                },
+              });
+            };
+            return;
+          }
+          if (command === "cancel_oofem" && args.runId === activeId) {
+            await pending?.(true);
+            return true;
+          }
+          throw new Error(`Comando IPC inesperado: ${command}`);
+        },
+      },
+    });
+  });
+}
+
+const button = (page: Page, name: string) =>
+  page.getByRole("button", { name, exact: true });
+const dialog = (page: Page) =>
+  page.getByRole("dialog", { name: "Análise modal" });
+
+async function openModal(page: Page) {
+  await button(page, "Análise").click();
+  await button(page, "Análise modal").click();
+  await expect(dialog(page)).toBeVisible();
+}
+
+test("cadastra, calcula e reabre o caso modal com a fonte e a forma rastreadas", async ({
+  page,
+}) => {
+  await nativeModal(page);
+  await page.goto("/");
+  const project = oscillator();
+  delete project.modalCases;
+  await openProjectInBrowser(
+    page,
+    "oscilador.kstruct.json",
+    serializeProject(project),
+  );
+  await openModal(page);
+  const ui = dialog(page);
+  await ui.getByLabel("Nome do caso modal").fill("Vibração livre");
+  await expect(ui.getByText(/1000 kg em X/)).toBeVisible();
+  await button(page, "Salvar caso modal").click();
+  await button(page, "Calcular modos").click();
+  await expect(button(page, "Cancelar análise modal")).toBeEnabled();
+  await page.evaluate(async () =>
+    (window as unknown as BrowserWithModal).completeModal?.(),
+  );
+  await expect(ui.getByRole("status")).toHaveText("Análise modal concluída.");
+  const results = ui.getByRole("region", { name: "Resultados modais" });
+  await expect(results).toContainText("1 de 3 modos");
+  await expect(results).toContainText("Massas de referência (MASSA)");
+  await expect(results).toContainText("1,0065842");
+  await expect(results).toContainText("0,99345883");
+  await expect(
+    results.getByRole("img", { name: "Forma modal 1 no plano XZ" }),
+  ).toBeVisible();
+  await results.getByText("Componentes normalizadas por nó físico").click();
+  await expect(
+    results.getByRole("row").filter({ hasText: "(M1)" }),
+  ).toContainText("1");
+  await button(page, "Fechar análise modal").click();
+
+  await page.evaluate(() => {
+    (window as unknown as BrowserWithModal).isTauri = false;
+  });
+  const download = page.waitForEvent("download");
+  await button(page, "Salvar projeto").click();
+  const contents = await readFile((await (await download).path())!, "utf8");
+  expect(parseProject(contents).modalCases).toMatchObject([
+    { name: "Vibração livre", massSourceId: "MASSA", modes: 3 },
+  ]);
+  await openProjectInBrowser(page, "outro-diretorio.kstruct.json", contents);
+  await button(page, "Análise modal").click();
+  await expect(ui.getByLabel("Nome do caso modal")).toHaveValue(
+    "Vibração livre",
+  );
+  await expect(ui.getByLabel("Modos solicitados")).toHaveValue("3");
+  await expect(
+    ui.getByRole("region", { name: "Resultados modais" }),
+  ).toHaveCount(0);
+});
+
+test("cancela pelo runner e descarta uma resposta após editar a fonte de massa", async ({
+  page,
+}) => {
+  await nativeModal(page);
+  await page.goto("/");
+  const project = oscillator();
+  await openProjectInBrowser(
+    page,
+    "oscilador.kstruct.json",
+    serializeProject(project),
+  );
+  await openModal(page);
+  const ui = dialog(page);
+  const calculate = button(page, "Calcular modos");
+  const cancel = button(page, "Cancelar análise modal");
+  await calculate.click();
+  await cancel.click();
+  await expect(ui.getByRole("status")).toHaveText("Análise modal cancelada.");
+  await expect(
+    ui.getByRole("region", { name: "Resultados modais" }),
+  ).toHaveCount(0);
+
+  await calculate.click();
+  await expect(cancel).toBeEnabled();
+  await button(page, "Fechar análise modal").click();
+  await button(page, "Fontes de massa").click();
+  const source = page.getByRole("dialog", { name: "Fontes de massa" });
+  await source.getByLabel("Massa X").fill("4000");
+  await button(page, "Salvar fontes").click();
+  await expect(source).toHaveCount(0);
+  await page.evaluate(async () =>
+    (window as unknown as BrowserWithModal).completeModal?.(),
+  );
+  await button(page, "Análise modal").click();
+  await expect(ui.getByRole("status")).toContainText(
+    "Resultado modal descartado",
+  );
+  await expect(ui.getByText(/4000 kg em X/)).toBeVisible();
+  await expect(
+    ui.getByRole("region", { name: "Resultados modais" }),
+  ).toHaveCount(0);
+});

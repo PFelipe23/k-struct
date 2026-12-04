@@ -20,6 +20,7 @@ export function beamPropertyRecords(
   memberElements: ReadonlyMap<string, number[]>,
   addSet: (value: string) => number,
   heatedSections: ReadonlySet<string>,
+  densities?: ReadonlyMap<string, number>,
 ) {
   const materials = [...project.materials];
   const materialNumbers = new Map(materials.map(({ id }, i) => [id, i + 1]));
@@ -42,8 +43,9 @@ export function beamPropertyRecords(
     const base = sectionById.get(member.sectionId)!;
     const factors = components.map((key) => member.stiffness?.[key] ?? 1);
     let section = base;
-    if (factors.some((factor) => factor !== 1)) {
-      const key = JSON.stringify([member.sectionId, ...factors]);
+    const density = densities?.get(member.id);
+    if (density !== undefined || factors.some((factor) => factor !== 1)) {
+      const key = JSON.stringify([member.sectionId, ...factors, density]);
       let modified = modifiedSections.get(key);
       if (!modified) {
         const material = materials[base.material - 1];
@@ -53,11 +55,18 @@ export function beamPropertyRecords(
           member.stiffness,
         );
         let materialNumber = base.material;
-        if (E !== material.E) {
-          const materialKey = JSON.stringify([material.id, E]);
+        if (
+          E !== material.E ||
+          (density !== undefined && density !== material.density)
+        ) {
+          const materialKey = JSON.stringify([material.id, E, density]);
           materialNumber = modifiedMaterials.get(materialKey) ?? 0;
           if (!materialNumber) {
-            materialNumber = materials.push({ ...material, E });
+            materialNumber = materials.push({
+              ...material,
+              E,
+              density: density ?? material.density,
+            });
             modifiedMaterials.set(materialKey, materialNumber);
           }
         }

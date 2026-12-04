@@ -143,7 +143,7 @@ describe("fontes de massa", () => {
     const { massSources: _massSources, ...previous } = project;
     const v32 = { ...previous, schemaVersion: 32 };
     const migrated = parseProject(JSON.stringify(v32));
-    expect(migrated.schemaVersion).toBe(33);
+    expect(migrated.schemaVersion).toBe(34);
     expect(migrated.massSources ?? []).toEqual([]);
     expect(migrated.loadPatterns).toEqual(project.loadPatterns);
 

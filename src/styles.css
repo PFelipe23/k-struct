@@ -2946,3 +2946,23 @@ button.primary {
 .cut-preview .cut-trace { stroke-width: 4; }
 .cut-preview text { fill: currentColor; font-size: 12px; }
 @media(max-width: 650px) { .section-cuts-dialog .cut-layout { grid-template-columns: 1fr; } }
+
+.modal-analysis.modal {
+  width: min(58rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  overflow: auto;
+  color: var(--text);
+  padding: 1.25rem;
+}
+.modal-analysis::backdrop { background: var(--overlay); }
+.modal-analysis-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 0.75rem; }
+.modal-analysis-fields label { display: grid; gap: 0.3rem; min-width: 0; }
+.modal-analysis-fields select { min-width: 0; }
+.modal-analysis details { margin-top: 0.75rem; }
+.modal-mass-details ul { max-height: 12rem; overflow: auto; }
+.modal-shape { display: block; width: 100%; max-height: 230px; background: var(--surface-view); }
+.modal-shape-reference { stroke: var(--geometry-member); stroke-dasharray: 4 3; stroke-width: 1; opacity: 0.7; }
+.modal-shape-displacement { stroke: var(--geometry-deformed); fill: var(--geometry-deformed); stroke-width: 2; }
+.modal-results-table { width: 100%; border-collapse: collapse; text-align: right; font-variant-numeric: tabular-nums; }
+.modal-results-table :is(th, td) { padding: 0.35rem 0.5rem; border-bottom: 1px solid var(--line); }
+.modal-results-table :is(th, td):first-child { text-align: left; }
