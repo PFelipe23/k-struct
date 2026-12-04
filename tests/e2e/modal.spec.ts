@@ -200,3 +200,105 @@ test("cancela pelo runner e descarta uma resposta após editar a fonte de massa"
     ui.getByRole("region", { name: "Resultados modais" }),
   ).toHaveCount(0);
 });
+
+test("salva, reabre e aplica o amortecimento modal com revisão rastreada", async ({
+  page,
+}) => {
+  test.slow();
+  await nativeModal(page);
+  await page.goto("/");
+  await openProjectInBrowser(
+    page,
+    "oscilador.kstruct.json",
+    serializeProject(oscillator()),
+  );
+  await openModal(page);
+  const ui = dialog(page);
+  const section = ui.locator(".modal-damping");
+  await section.locator("summary").click();
+  await section
+    .getByLabel("Definição de amortecimento")
+    .selectOption("rayleigh");
+  const frequency = (index: number, unit: string) =>
+    section.getByLabel(`Frequência do ponto ${index} (${unit})`);
+  await frequency(1, "rad/s").fill("0");
+  await section.getByLabel("ζ do ponto 1 (%)").fill("5");
+  await section.getByLabel("ζ do ponto 2 (%)").fill("5");
+  await frequency(2, "rad/s").fill("16");
+  await expect(section.getByRole("alert")).toContainText("maiores que zero");
+  await frequency(1, "rad/s").fill("16");
+  await expect(section.getByRole("alert")).toContainText("coincidentes");
+  await frequency(1, "rad/s").fill("4");
+  const coefficients = section.getByText(/α = 0,32 s⁻¹ · β = 0,005 s/);
+  await expect(coefficients).toBeVisible();
+  await expect(
+    section.getByRole("img", { name: /Curva de Rayleigh/ }),
+  ).toBeVisible();
+  await section.getByLabel("Unidade de frequência").selectOption("Hz");
+  await frequency(1, "Hz").fill("0,6366197723675814");
+  await frequency(2, "Hz").fill("2,5464790894703255");
+  await expect(coefficients).toBeVisible();
+  const saveDamping = button(page, "Salvar amortecimento");
+  const apply = button(page, "Aplicar aos modos calculados");
+  await saveDamping.click();
+  await expect(apply).toBeDisabled();
+
+  await button(page, "Calcular modos").click();
+  await page.evaluate(async () =>
+    (window as unknown as BrowserWithModal).completeModal?.(),
+  );
+  await expect(
+    section.getByRole("table", { name: "Amortecimento nos modos calculados" }),
+  ).toContainText("Calibrado");
+  await apply.click();
+  const rayleighRevision = await section
+    .getByRole("status")
+    .getAttribute("title");
+  expect(rayleighRevision).toBeTruthy();
+  await expect(section.getByRole("status")).toContainText(
+    "Amortecimento aplicado · Rayleigh",
+  );
+
+  await section.getByLabel("Definição de amortecimento").selectOption("direct");
+  await expect(section.getByRole("alert")).toContainText(
+    "modos solicitados: 1",
+  );
+  await section.getByLabel("ζ do modo 1 (%)").fill("0");
+  await saveDamping.click();
+  await expect(section.getByRole("status")).toContainText(
+    "Amortecimento aplicado desatualizado",
+  );
+  await expect(section.getByRole("status")).toHaveAttribute(
+    "title",
+    rayleighRevision!,
+  );
+  await apply.click();
+  await expect(section.getByRole("status")).toContainText(
+    "Amortecimento aplicado · Por modo",
+  );
+  const directRevision = await section
+    .getByRole("status")
+    .getAttribute("title");
+  expect(directRevision).not.toBe(rayleighRevision);
+
+  await button(page, "Fechar análise modal").click();
+  await page.evaluate(() => {
+    (window as unknown as BrowserWithModal).isTauri = false;
+  });
+  const download = page.waitForEvent("download");
+  await button(page, "Salvar projeto").click();
+  const data = await readFile((await (await download).path())!, "utf8");
+  expect(parseProject(data).modalCases?.[0].damping).toEqual({
+    kind: "direct",
+    revision: directRevision,
+    ratios: [0],
+  });
+  await openProjectInBrowser(page, "reaberto.kstruct.json", data);
+  await openModal(page);
+  await expect(section.getByLabel("Definição de amortecimento")).toHaveValue(
+    "direct",
+  );
+  await expect(section.getByLabel("ζ do modo 1 (%)")).toHaveValue("0");
+  await expect(section.getByRole("status")).toHaveCount(0);
+  await expect(apply).toBeDisabled();
+});

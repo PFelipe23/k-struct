@@ -937,34 +937,70 @@ function refineMassSources(
 }
 const projectV33 = projectV33Shape.superRefine(refineMassSources);
 export const modalModeLimit = 30;
-const modalCaseSchema = z.strictObject({
+const modalCaseV34 = z.strictObject({
   id,
   name: text,
   massSourceId: id,
   modes: z.number().int().min(1).max(modalModeLimit),
 });
+const dampingRatio = z
+  .number()
+  .nonnegative()
+  .max(Number.MAX_VALUE / 100);
+const dampingPoint = z.strictObject({
+  omega: z.number().positive(),
+  ratio: dampingRatio,
+});
+const modalDampingSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    kind: z.literal("direct"),
+    revision: id,
+    ratios: z.array(dampingRatio).min(1).max(modalModeLimit),
+  }),
+  z.strictObject({
+    kind: z.literal("rayleigh"),
+    revision: id,
+    points: z.tuple([dampingPoint, dampingPoint]),
+  }),
+]);
+const modalCaseSchema = modalCaseV34.extend({
+  damping: modalDampingSchema.optional(),
+});
+export type ModalDamping = z.infer<typeof modalDampingSchema>;
 export type ModalCase = z.infer<typeof modalCaseSchema>;
-export const projectSchema = projectV33Shape
+function refineModalCases(
+  project: Parameters<typeof refineMassSources>[0] & {
+    modalCases?: z.infer<typeof modalCaseV34>[];
+  },
+  context: z.RefinementCtx,
+) {
+  refineMassSources(project, context);
+  const ids = new Set<string>();
+  const sources = new Set(project.massSources?.map(({ id }) => id));
+  for (const [index, c] of (project.modalCases ?? []).entries()) {
+    if (ids.has(c.id) || !sources.has(c.massSourceId))
+      context.addIssue({
+        code: "custom",
+        path: ["modalCases", index],
+        message: ids.has(c.id)
+          ? "ID de caso modal repetido."
+          : "Fonte de massa do caso modal inexistente.",
+      });
+    ids.add(c.id);
+  }
+}
+const projectV34 = projectV33Shape
   .extend({
     schemaVersion: z.literal(34),
+    modalCases: z.array(modalCaseV34).max(100).optional(),
+  })
+  .superRefine(refineModalCases);
+export const projectSchema = projectV33Shape
+  .extend({
+    schemaVersion: z.literal(35),
     modalCases: z.array(modalCaseSchema).max(100).optional(),
   })
-  .superRefine((project, context) => {
-    refineMassSources(project, context);
-    const ids = new Set<string>();
-    const sources = new Set(project.massSources?.map(({ id }) => id));
-    for (const [index, c] of (project.modalCases ?? []).entries()) {
-      if (ids.has(c.id) || !sources.has(c.massSourceId))
-        context.addIssue({
-          code: "custom",
-          path: ["modalCases", index],
-          message: ids.has(c.id)
-            ? "ID de caso modal repetido."
-            : "Fonte de massa do caso modal inexistente.",
-        });
-      ids.add(c.id);
-    }
-  });
+  .superRefine(refineModalCases);
 export type MassSource = z.infer<typeof massSourceSchema>;
 export type SectionCut = z.infer<typeof sectionCutSchema>;
 export type LoadPanel = z.infer<typeof loadPanelSchema>;
@@ -998,6 +1034,17 @@ export const defaultElasticProperties = {
   alpha: 0,
 } as const;
 export type Project = z.infer<typeof projectSchema>;
+export function sameUndampedProject(a: Project, b: Project) {
+  const withoutDamping = (project: Project) => ({
+    ...project,
+    modalCases: project.modalCases?.map(
+      ({ damping: _damping, ...modalCase }) => modalCase,
+    ),
+  });
+  return (
+    JSON.stringify(withoutDamping(a)) === JSON.stringify(withoutDamping(b))
+  );
+}
 export function sameAnalysisModel(a: Project, b: Project) {
   const {
     sectionCuts: _cutsA,
@@ -1079,7 +1126,7 @@ function defaultGuides(): Project["guides"] {
 export function createProject(mode: Project["mode"] = "planar"): Project {
   return {
     format: "kstruct",
-    schemaVersion: 34,
+    schemaVersion: 35,
     meshConnections: [],
     selectionGroups: [],
     id: uid(),
@@ -1605,6 +1652,15 @@ export function parseProject(source: string): Project {
   ) {
     const old = projectV33.safeParse(value);
     if (old.success) value = { ...old.data, schemaVersion: 34 };
+  }
+  if (
+    value &&
+    typeof value === "object" &&
+    "schemaVersion" in value &&
+    value.schemaVersion === 34
+  ) {
+    const old = projectV34.safeParse(value);
+    if (old.success) value = { ...old.data, schemaVersion: 35 };
   }
   const parsed = projectSchema.safeParse(value);
   if (!parsed.success) {

@@ -1,5 +1,6 @@
 import ModalAnalysisDialog from "./components/ModalAnalysisDialog";
 import { parseModalOutput, type ModalResult } from "./solver/modalResult";
+import { applyModalDamping } from "./solver/modalDamping";
 import type { ModalInput } from "./solver/oofem";
 import { SectionCutsDialog } from "./components/SectionCutsDialog";
 import { LoadPanelDialog, newLoadPanel } from "./components/LoadPanelDialog";
@@ -67,6 +68,7 @@ import {
   removeSelection,
   serializeProject,
   sameAnalysisModel,
+  sameUndampedProject,
   uid,
   type Project,
   type LoadPanel,
@@ -190,6 +192,7 @@ const initialPlanes = (levelId = ""): Record<PlanePanel, PlaneChoice> => ({
 const initial = () => {
   try {
     const cached =
+      localStorage.getItem("kstruct.draft.v35") ??
       localStorage.getItem("kstruct.draft.v34") ??
       localStorage.getItem("kstruct.draft.v33") ??
       localStorage.getItem("kstruct.draft.v32") ??
@@ -612,7 +615,7 @@ export default function App() {
     dirty = serialized !== saved;
   useEffect(() => {
     try {
-      localStorage.setItem("kstruct.draft.v34", serialized);
+      localStorage.setItem("kstruct.draft.v35", serialized);
     } catch {
       setMessage(
         "Não foi possível guardar o rascunho automático. Salve o projeto em arquivo.",
@@ -656,10 +659,11 @@ export default function App() {
         if (errors.length) throw new Error(errors.join("\n"));
         if (serializeProject(next) !== serializeProject(current.current)) {
           const preserve = sameAnalysisModel(current.current, next);
+          const preserveModes = sameUndampedProject(current.current, next);
           current.current = next;
           dispatch({ type: "change", project: next });
           if (!preserve) invalidateResults();
-          invalidateModal();
+          if (!preserveModes) invalidateModal();
         }
         return null;
       } catch (e) {
@@ -898,17 +902,19 @@ export default function App() {
       return;
     }
     if (!history.past.length) return;
-    if (!sameAnalysisModel(p, history.past.at(-1)!)) invalidateResults();
+    const previous = history.past.at(-1)!;
+    if (!sameAnalysisModel(p, previous)) invalidateResults();
+    if (!sameUndampedProject(p, previous)) invalidateModal();
     dispatch({ type: "undo" });
-    invalidateModal();
     setSelection([]);
     clearPlacement();
   };
   const redo = () => {
     if (!history.future.length) return;
-    if (!sameAnalysisModel(p, history.future[0])) invalidateResults();
+    const next = history.future[0];
+    if (!sameAnalysisModel(p, next)) invalidateResults();
+    if (!sameUndampedProject(p, next)) invalidateModal();
     dispatch({ type: "redo" });
-    invalidateModal();
     setSelection([]);
     clearPlacement();
   };
@@ -2893,6 +2899,17 @@ Equilíbrio global verificado. ${outcome.result.panels ? "Consulte os deslocamen
           }
           onClose={() => setShowModalAnalysis(false)}
           onRun={(input) => void runModal(input)}
+          onApplyDamping={(modalCase) => {
+            if (!modalResult || modalResult.revision !== modalRevision.current)
+              return "Calcule os modos para a revisão atual do projeto.";
+            try {
+              const damping = applyModalDamping(modalResult, modalCase);
+              setModalResult({ ...modalResult, damping });
+              return null;
+            } catch (error) {
+              return error instanceof Error ? error.message : String(error);
+            }
+          }}
           onCancel={() => void cancel()}
           onSave={(draft) =>
             edit((project) => {

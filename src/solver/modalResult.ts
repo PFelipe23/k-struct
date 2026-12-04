@@ -1,6 +1,7 @@
 import { coordinates, type Point3 } from "../domain/geometry";
 import { supportBasis, supportToGlobal } from "../domain/supports";
 import type { Displacement, ModalInput } from "./oofem";
+import type { ModalDampingApplication } from "./modalDamping";
 
 const rigidTolerance = 1e-10;
 export type Mode = {
@@ -19,6 +20,7 @@ export type ModalResult = {
   solver: string;
   length: number;
   modes: Mode[];
+  damping?: ModalDampingApplication;
 };
 
 function numeric(value: string) {

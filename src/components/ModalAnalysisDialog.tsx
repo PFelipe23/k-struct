@@ -11,6 +11,7 @@ import { planeCoordinates, type PlaneKind } from "../domain/geometry";
 import { exportOofemModal, type ModalInput } from "../solver/oofem";
 import type { ModalResult, Mode } from "../solver/modalResult";
 import { desktop } from "../solver/desktop";
+import ModalDampingPanel from "./ModalDampingPanel";
 
 const format = new Intl.NumberFormat("pt-BR", {
   maximumSignificantDigits: 8,
@@ -129,6 +130,7 @@ export default function ModalAnalysisDialog({
   running,
   readyToCancel,
   onSave,
+  onApplyDamping,
   onRemove,
   onRun,
   onCancel,
@@ -140,6 +142,7 @@ export default function ModalAnalysisDialog({
   running: boolean;
   readyToCancel: boolean;
   onSave: (draft: ModalCase) => string | null;
+  onApplyDamping: (modalCase: ModalCase) => string | null;
   onRemove: (id: string) => string | null;
   onRun: (input: ModalInput) => void;
   onCancel: () => void;
@@ -359,6 +362,19 @@ export default function ModalAnalysisDialog({
         </p>
       )}
       {message && <p role="status">{message}</p>}
+      {saved && unchanged && (
+        <ModalDampingPanel
+          key={saved.id}
+          modalCase={saved}
+          result={shown}
+          onSave={(next) => {
+            const failure = onSave(next);
+            if (!failure) setDraft(next);
+            return failure;
+          }}
+          onApply={onApplyDamping}
+        />
+      )}
       {shown && mode && (
         <section aria-label="Resultados modais">
           <h3>{shown.input.modalCase.name}</h3>
