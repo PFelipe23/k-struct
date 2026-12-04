@@ -20,6 +20,20 @@ O caso vertical detectou a necessidade de transformação explícita das cargas 
 
 Os cinco benchmarks também passaram contra a tag exata 3.0 no [primeiro workflow numérico](https://github.com/ricardocorsini/k-struct/actions/runs/44565642421). A mesma execução confirmou o `cargo check` do aplicativo no Windows. A verificação atual é sempre a CI do commit em uso.
 
+## KS-56 — Amortecimento modal
+
+Calibre ζ = 5% em ω = 4 e 16 rad/s ou em f = 0,6366197723675814 e 2,5464790894703255 Hz. A solução de referência dá α = 0,32 s⁻¹ e β = 0,005 s. Para ω = 8 rad/s, as parcelas são 0,02 de cada termo e ζ = 4%. A suíte compara os valores e a reentrada em Hz com tolerância absoluta de 10⁻¹³. Também confere pontos invertidos, frequências não positivas, separação relativa de 10⁻¹⁰, percentuais negativos, extrapolação negativa e falta de ζ para um modo solicitado.
+
+O oscilador tem massa de 1.000 kg, mola de 64.000 N/m, deslocamento inicial de 0,01 m, velocidade inicial nula e aceleração inicial de −0,64 m/s². O OOFEM 3.0 fixado em `214b161ed3acb471f2d0104b004c37fd73bafaa2` retorna ω = 8 rad/s no caso modal. Para a verificação de decaimento, o teste reaproveita sua malha, massa e rigidez em uma entrada `NonLinearDynamic` com Newmark de aceleração média e passo de 0,002 s por 900 passos. Os campos `eta` e `delta` recebem α e β. Para ζ informado por modo no oscilador de um GDL, usa-se C/M = 2ζω, com `delta` nulo.
+
+| Definição | ζ | 1º pico (s / mm) | 2º pico (s / mm) | ln(u₁/u₂) OOFEM | Referência |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Rayleigh | 4% | 0,788 / 7,772609 | 1,574 / 6,044432 | 0,251468 | 0,251529 |
+| Por modo | 12% | 0,792 / 4,677773 | 1,584 / 2,189192 | 0,759290 | 0,759470 |
+| Por modo | 0% | 0,786 / 9,995000 | 1,572 / 9,994948 | 0,000005 | 0 |
+
+A referência independente usa o período amortecido 2π/(ω√(1−ζ²)) e o decremento logarítmico 2πζ/√(1−ζ²). O teste admite até um passo no intervalo entre os picos, 2 × 10⁻⁴ no decremento e 7 × 10⁻⁶ m na amplitude do primeiro pico amostrado. O navegador confere coeficientes e faixa, alternância entre Rayleigh e modo direto, aplicação vinculada à revisão, aviso após edição, salvamento e reabertura. Com `OOFEM_BIN`, o cenário de navegador usa os modos retornados pelo motor real.
+
 ## Preferências de unidades (KS-05)
 
 Os testes de `units.test.ts` verificam ida e volta de cada grandeza, leitura com ponto ou vírgula, preferências inválidas e preservação exata de entradas sem mudança. A viga de referência conserva 6 m ao apresentar 600 cm ou 6000 mm e 200 GPa ao apresentar 200000 MPa. A reação de 30000 N corresponde a 30 kN; a flecha de −0,0084375 m corresponde a −8,4375 mm.
@@ -828,17 +842,3 @@ O pórtico de cisalhamento usa dois pilares de 3 m em série, rotações e trans
 O teste confere cada autovalor e $\|K\phi - \lambda M\phi\|/(\lambda m\|\phi\|)$ nas duas translações horizontais, dentro de $5\times10^{-4}$. Também cobre os modos vizinhos 40 e 40,00004 s⁻², os eixos de flexão de Beam3d e a equivalência entre densidade e carga gravitacional uniforme convertida em massa. Entradas com massa singular, massa nula ou modo rígido recebem diagnóstico e saídas sem convergência ou com autovalor negativo são recusadas.
 
 A suíte de navegador percorre cadastro, execução, consulta da forma, salvamento, reabertura e cancelamento pelo canal IPC. Confere também a rejeição de uma resposta atrasada após quadruplicar a fonte de massa. Com `OOFEM_BIN`, os testes passam a entrada modal pelo OOFEM 3.0 real. [Exemplos de projeto](../examples/README.md#vibração-livre)
-
-## KS-56 — Amortecimento modal
-
-Calibre ζ = 5% em ω = 4 e 16 rad/s ou em f = 0,6366197723675814 e 2,5464790894703255 Hz. A solução de referência dá α = 0,32 s⁻¹ e β = 0,005 s. Para ω = 8 rad/s, as parcelas são 0,02 de cada termo e ζ = 4%. A suíte compara os valores e a reentrada em Hz com tolerância absoluta de 10⁻¹³. Também confere pontos invertidos, frequências não positivas, separação relativa de 10⁻¹⁰, percentuais negativos, extrapolação negativa e falta de ζ para um modo solicitado.
-
-O oscilador tem massa de 1.000 kg, mola de 64.000 N/m, deslocamento inicial de 0,01 m, velocidade inicial nula e aceleração inicial de −0,64 m/s². O OOFEM 3.0 fixado em `214b161ed3acb471f2d0104b004c37fd73bafaa2` retorna ω = 8 rad/s no caso modal. Para a verificação de decaimento, o teste reaproveita sua malha, massa e rigidez em uma entrada `NonLinearDynamic` com Newmark de aceleração média e passo de 0,002 s por 900 passos. Os campos `eta` e `delta` recebem α e β. Para ζ informado por modo no oscilador de um GDL, usa-se C/M = 2ζω, com `delta` nulo.
-
-| Definição | ζ | 1º pico (s / mm) | 2º pico (s / mm) | ln(u₁/u₂) OOFEM | Referência |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Rayleigh | 4% | 0,788 / 7,772609 | 1,574 / 6,044432 | 0,251468 | 0,251529 |
-| Por modo | 12% | 0,792 / 4,677773 | 1,584 / 2,189192 | 0,759290 | 0,759470 |
-| Por modo | 0% | 0,786 / 9,995000 | 1,572 / 9,994948 | 0,000005 | 0 |
-
-A referência independente usa o período amortecido 2π/(ω√(1−ζ²)) e o decremento logarítmico 2πζ/√(1−ζ²). O teste admite até um passo no intervalo entre os picos, 2 × 10⁻⁴ no decremento e 7 × 10⁻⁶ m na amplitude do primeiro pico amostrado. O navegador confere coeficientes e faixa, alternância entre Rayleigh e modo direto, aplicação vinculada à revisão, aviso após edição, salvamento e reabertura. Com `OOFEM_BIN`, o cenário de navegador usa os modos retornados pelo motor real.

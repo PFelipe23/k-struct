@@ -27,10 +27,10 @@ O editor trabalha com projetos **planos XZ** ou **espaciais XYZ** e usa a mesma 
 - Em **Modelo → Painel de carga**, escolha três nós de um retângulo horizontal e a direção do vão. Confira a área, a força e a carga linear de cada viga antes de aplicar. A distribuição em duas direções usa bissetrizes a 45°. [Pórtico com painel de 6 × 4 m](examples/portico-painel-de-carga.kstruct.json)
 - Salvar e reabrir `.kstruct.json` no esquema v35, com migração dos projetos v1 a v34 na abertura. Fontes de massa nomeadas guardam a origem das parcelas por material, massa nodal e frações de padrões de carga. Desfazer e refazer até 50 edições e recuperar o último rascunho local.
 - Criar um caso em **Análise → Análise modal**, escolher a fonte de massa e consultar frequências, períodos e formas em pórticos e molas nodais. [Exemplos modais](examples/README.md#vibração-livre)
-- Cadastrar amortecimento por modo ou por dois pontos de Rayleigh no caso modal. Confira a curva e os valores nos modos calculados antes de aplicar a definição salva.
 - Executar o OOFEM 3.0 integrado nos pacotes Windows e Linux, com diagnóstico, cancelamento e histórico local.
 - Resolver a estática linear com `Beam2d` ou `Beam3d`. Consultar os seis componentes de reações, deslocamentos e esforços no modelo espacial, além de deformada, diagramas, CSV e saída do OOFEM.
 - Invalidar resultados após alterações. Verificar conectividade, apoios de cada componente e equilíbrio global antes de apresentar resultados.
+- Cadastrar amortecimento por modo ou por dois pontos de Rayleigh no caso modal. Confira a curva e os valores nos modos calculados antes de aplicar a definição salva.
 
 No navegador, use o editor e a exportação de entrada. O botão **Analisar** executa o solver nativo na aplicação desktop.
 

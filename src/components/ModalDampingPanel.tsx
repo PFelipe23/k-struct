@@ -309,7 +309,7 @@ export default function ModalDampingPanel({
         <>
           <p>
             C = αM + βK. K é a rigidez elástica do mesmo caso modal, montada com
-            os vínculos e os modificadores do modelo.
+            os vínculos, as molas e as propriedades do modelo.
           </p>
           <div className="modal-damping-points">
             {([0, 1] as const).map((index) => (
