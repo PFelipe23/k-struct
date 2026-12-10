@@ -101,7 +101,13 @@ export type ElementIntensity = Pick<MeshElement, "t0" | "t1"> & {
   qStart: Point3;
   qEnd: Point3;
 };
+export type EquivalentNodalLoad = {
+  node: number;
+  force: Point3;
+  moment: Point3;
+};
 export interface AnalysisInput {
+  equivalentNodalLoads?: readonly EquivalentNodalLoad[];
   memberIntensities?: Record<string, ElementIntensity[]>;
   deck: string;
   nodes: MeshNode[];
@@ -194,6 +200,18 @@ export function exportOofemModal(project: Project, caseId: string): ModalInput {
   };
 }
 
+export function exportOofemModeRecovery(
+  input: ModalInput,
+  equivalentNodalLoads: readonly EquivalentNodalLoad[],
+): AnalysisInput {
+  return buildOofem(input.project, input.caseId, {
+    mass: input.mass,
+    requested: input.modalCase.modes,
+    roots: input.roots,
+    equivalentNodalLoads,
+  });
+}
+
 export function exportOofem(project: Project, caseId: string): AnalysisInput {
   return buildOofem(projectSchema.parse(project), caseId);
 }
@@ -201,8 +219,15 @@ export function exportOofem(project: Project, caseId: string): AnalysisInput {
 function buildOofem(
   p: Project,
   caseId: string,
-  modal?: { mass: ModalMass; requested: number; roots: number },
+  modal?: {
+    mass: ModalMass;
+    requested: number;
+    roots: number;
+    equivalentNodalLoads?: readonly EquivalentNodalLoad[];
+  },
 ): AnalysisInput {
+  const equivalentNodalLoads = modal?.equivalentNodalLoads;
+  const eigen = modal && !equivalentNodalLoads;
   const errors = modal ? [] : analysisErrors(p);
   if (errors.length) throw new Error(errors.join("\n"));
   const analysisCase: AnalysisCase | undefined = modal
@@ -448,6 +473,15 @@ function buildOofem(
     bcs.push(
       `NodalLoad ${bcs.length + 1} loadTimeFunction 1 dofs ${dofList} Components ${values.length} ${values.join(" ")}${frames.has(nodes[number - 1].objectId ?? "") || nodes[number - 1].connection ? " cstype 0" : ""} set ${set(`nodes 1 ${number}`)}`,
     );
+  }
+  for (const { node, force, moment } of equivalentNodalLoads ?? []) {
+    const values = spatial
+      ? [force.x, force.y, force.z, moment.x, moment.y, moment.z]
+      : [force.x, force.z, moment.y];
+    if (!nodes[node - 1] || values.some((value) => !Number.isFinite(value)))
+      throw new Error("Carga modal equivalente fora do domínio numérico.");
+    nodes[node - 1].pointLoadStation = true;
+    addNodalLoad(node, values);
   }
   for (const [memberId, field] of temperatures) {
     const ids = memberElements.get(memberId)!;
@@ -712,6 +746,9 @@ function buildOofem(
       throw new Error(
         "O modelo exige vínculos com multiplicadores de Lagrange, ainda não validados para a análise modal.",
       );
+    for (const n of p.nodes) explicitDofs.add(nodeNumber(n.id));
+  }
+  if (eigen) {
     modal.roots = modalSubspace(
       p,
       nodes,
@@ -730,7 +767,6 @@ function buildOofem(
         `LumpedMass ${number} nodes 1 ${nodeNumber(id)} crossSect 1 dofs ${components.length} ${components.map(({ dof }) => dof).join(" ")} components ${components.length} ${components.map(({ value }) => value).join(" ")}`,
       );
     }
-    for (const n of p.nodes) explicitDofs.add(nodeNumber(n.id));
   }
   const counts = {
     node:
@@ -747,21 +783,23 @@ function buildOofem(
     : undefined;
   const deck = [
     "analysis.out",
-    modal
+    eigen
       ? `KStruct - modal ${spatial ? "XYZ" : "XZ"} - SI N m kg s`
-      : floor
-        ? "KStruct - coupled floor - SI N m kg s"
-        : `KStruct - linear static ${spatial ? "XYZ" : "XZ"} - SI N m kg s - Euler Bernoulli`,
+      : equivalentNodalLoads
+        ? "KStruct - recuperacao de resposta modal - SI N m kg s"
+        : floor
+          ? "KStruct - coupled floor - SI N m kg s"
+          : `KStruct - linear static ${spatial ? "XYZ" : "XZ"} - SI N m kg s - Euler Bernoulli`,
     // Additional prescribed directions introduce Lagrange multipliers. GMRES
     // can solve that indefinite system even with a zero diagonal pivot.
-    modal
+    eigen
       ? `EigenValueDynamic nroot ${modal.roots} rtolv 1e-10`
       : "StaticStructural nsteps 1 deltat 1" +
         (coupledConstraints
           ? " lstype 1 smtype 2 stype 1 lstol 1e-12 lsiter 2000"
           : ""),
     spatial ? "domain 3dShell" : "domain 2dBeam",
-    "OutputManager tstep_all dofman_all" + (modal ? "" : " element_all"),
+    "OutputManager tstep_all dofman_all" + (eigen ? "" : " element_all"),
     `ndofman ${counts.node + (floor?.nodes.length ?? 0)} nelem ${counts.element + (floor?.elements.length ?? 0)} ncrosssect ${counts.section + (floor?.sections.length ?? 0)} nmat ${properties.materials.length} nbc ${bcs.length} nic 0 nltf 1 nset ${sets.length}`,
     ...nodes.map((n) => {
       const floor = floors.records.get(n.number);
@@ -815,6 +853,7 @@ function buildOofem(
     project: p,
     caseId,
     memberIntensities,
+    ...(equivalentNodalLoads ? { equivalentNodalLoads } : {}),
     ...(floor ? { floor: floor.data } : {}),
   };
 }
@@ -1060,10 +1099,12 @@ export function parseOofemOutput(
   }
   const reactions: Reaction[] = [];
   const printedLocalReactions: Reaction[] = [];
-  const imposed = caseMotions(
-    input.project,
-    input.project.analysisCases.find((c) => c.id === input.caseId)!,
+  const analysisCase = input.project.analysisCases.find(
+    (c) => c.id === input.caseId,
   );
+  const imposed = input.equivalentNodalLoads
+    ? new Map()
+    : caseMotions(input.project, analysisCase!);
   for (const n of input.project.nodes) {
     if (!hasSupport(n)) continue;
     const num = modelNumbers.get(n.id)!;
@@ -1132,6 +1173,11 @@ export function parseOofemOutput(
     reactions,
     printedLocalReactions,
     floor?.stations,
+    input.equivalentNodalLoads?.map(({ node, force, moment }) => ({
+      point: input.nodes[node - 1],
+      force,
+      moment,
+    })),
   );
   return {
     ...metadata,
@@ -1161,6 +1207,7 @@ export function checkEquilibrium(
   reactions: Reaction[],
   printedLocalReactions: readonly Reaction[] = [],
   beamTransfers: readonly { point: Point3; beamForce: number }[] = [],
+  modalActions?: readonly { point: Point3; force: Point3; moment: Point3 }[],
 ) {
   const sum = [0, 0, 0, 0, 0, 0];
   const magnitudes = [1, 1, 1, 1, 1, 1];
@@ -1220,7 +1267,12 @@ export function checkEquilibrium(
   for (const r of reactions) {
     accumulateNodal(r, 1);
   }
-  for (const f of p.analysisCases.find((c) => c.id === caseId)!.factors) {
+  for (const { point, force, moment } of modalActions ?? [])
+    accumulate(force, moment, point);
+  const factors = modalActions
+    ? []
+    : p.analysisCases.find((c) => c.id === caseId)!.factors;
+  for (const f of factors) {
     const pat = p.loadPatterns.find((l) => l.id === f.patternId)!;
     if (!f.factor) continue;
     for (const l of [

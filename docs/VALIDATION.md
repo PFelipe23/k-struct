@@ -865,3 +865,18 @@ O cadastro de projeto guarda cada espectro como pseudoaceleração período–Sa
 Na importação CSV/TSV, o usuário pode escolher ou detectar separador, decimal e cabeçalho. Linhas fora de ordem são ordenadas pelo período; linhas repetidas idênticas são deduplicadas, enquanto repetições com amplitudes diferentes, valores não finitos ou campos inválidos rejeitam a prévia inteira com número de linha. `T = 0` é aceito. O mínimo é de dois períodos distintos, crescentes e com amplitudes não negativas. A aplicação do cadastro ocorre em uma única edição e pode ser desfeita; cancelar fecha o editor sem persistir os rascunhos.
 
 Para a referência da issue, os pontos (0,20 s, 0,50 g) e (0,40 s, 0,30 g), consultados em 0,30 s, resultam em 0,40 g. Com `g = 9,80665 m/s²`, isso corresponde a 3,92266 m/s²; com escala 1,5, a consulta apresenta 0,60 g e 5,88399 m/s². A mesma curva em m/s² preserva 3,92266 m/s² antes da escala. Os testes de domínio cobrem importação, duplicatas, migração de v32, conversão, escala e ausência de extrapolação; o teste de interface cobre edição, prévia, consulta, desfazer/refazer, salvar/reabrir e cancelamento.
+
+## KS-58 — Resposta espectral
+
+O oscilador tem massa translacional de 1.000 kg em X, mola de 40.000 N/m, base em repouso e espectro de pseudoaceleração constante Sa = 2 m/s² para ζ = 5%. A referência independente obtém λ = k/m = 40 s⁻², |u| = Sa/λ = 0,05 m e |V| = k|u| = 2.000 N. Com o OOFEM 3.0 fixado em `214b161ed3acb471f2d0104b004c37fd73bafaa2`, a resposta em X recupera os mesmos valores por SRSS e CQC, com cobertura de 100%. O teste usa tolerâncias absolutas de 5 × 10⁻¹¹ m e 5 × 10⁻⁷ N.
+
+A referência CQC integra o produto das duas respostas impulsivas viscosas $h_i(t)=e^{-\zeta_i\omega_i t}\sin(\omega_{di}t)/\omega_{di}$ e divide pela raiz do produto de suas energias. A tabela usa contribuições escalares de 3 e 4. Inverter o sinal da segunda parcela muda apenas a CQC. A SRSS vale 5 nos dois casos.
+
+| Frequências (rad/s) | ζ | Correlação | CQC (+3, +4) | CQC (+3, −4) |
+| --- | --- | ---: | ---: | ---: |
+| 5 e 5,1 | 5% e 5% | 0,962216985 | 6,934926649 | 1,380866529 |
+| 5 e 20 | 5% e 8% | 0,006607564 | 5,015833086 | 4,984116617 |
+
+O teste de combinação usa tolerância de 5 × 10⁻¹⁴ e verifica também a diagonal unitária, o cancelamento com frequências coincidentes e o diagnóstico de amortecimento inválido. A verificação de esforço usa o pórtico KS-54, com dois pavimentos de 1.000 kg, molas de andar equivalentes a 40.000 N/m e pilares de 3 m. O modelo discreto independente prevê 3.796,600 N de cortante e 5.694,900 N·m de momento na base por CQC. O ensaio OOFEM conserva a massa consistente de 0,30 kg por pilar, com tolerância relativa de 5 × 10⁻⁴ frente à idealização. Repete o cálculo multiplicando os vetores modais por −2 e +3, com tolerância relativa de 5 × 10⁻⁷ para o momento.
+
+Os testes também cobrem a ausência de extrapolação, a seleção de modos indisponíveis, o amortecimento modal aplicado compatível e incompatível e a migração das duas variantes v33. No navegador, o cenário com OOFEM real cadastra o caso, calcula os modos e a resposta, confere as unidades, exporta o CSV e reabre o arquivo. O CSV identifica os máximos estimados de uma única direção e registra as parcelas por modo.

@@ -2989,3 +2989,16 @@ button.primary {
 .modal-table-scroll { overflow: auto; }
 .modal-mode-row { cursor: pointer; }
 .modal-mode-row:has(button[aria-pressed="true"]) { background: var(--selected-bg); }
+
+.spectrum-modes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  margin-block: 0.75rem;
+  border: 1px solid var(--line);
+}
+.spectrum-modes label { display: inline-flex; align-items: center; gap: 0.35rem; }
+.modal-analysis [aria-label="Resultados espectrais"] { display: grid; gap: 0.65rem; }
+.modal-analysis [aria-label="Resultados espectrais"] caption { text-align: left; font-weight: 600; }
+.modal-analysis [aria-label="Resultados espectrais"] > button { justify-self: start; }

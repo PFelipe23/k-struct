@@ -1,7 +1,13 @@
 import ModalAnalysisDialog from "./components/ModalAnalysisDialog";
+import SpectrumAnalysisDialog from "./components/SpectrumAnalysisDialog";
+import {
+  finishSpectrumResponse,
+  prepareSpectrumResponse,
+  type SpectrumResult,
+} from "./solver/spectrumResponse";
 import { parseModalOutput, type ModalResult } from "./solver/modalResult";
 import { applyModalDamping } from "./solver/modalDamping";
-import type { ModalInput } from "./solver/oofem";
+import { exportOofemModal, type ModalInput } from "./solver/oofem";
 import { SectionCutsDialog } from "./components/SectionCutsDialog";
 import { LoadPanelDialog, newLoadPanel } from "./components/LoadPanelDialog";
 import {
@@ -71,6 +77,7 @@ import {
   sameUndampedProject,
   uid,
   type Project,
+  type SpectrumCase,
   type LoadPanel,
   type ResultEnvelope,
   type SelectedObject,
@@ -349,6 +356,13 @@ export default function App() {
   const [modalResult, setModalResult] = useState<ModalResult | null>(null);
   const [modalMessage, setModalMessage] = useState("");
   const [showModalAnalysis, setShowModalAnalysis] = useState(false);
+  const [showSpectrumAnalysis, setShowSpectrumAnalysis] = useState(false);
+  const [runningSpectrum, setRunningSpectrum] = useState(false);
+  const [spectrumResult, setSpectrumResult] = useState<SpectrumResult | null>(
+    null,
+  );
+  const [spectrumMessage, setSpectrumMessage] = useState("");
+  const spectrumRevision = useRef(0);
   const [runningModal, setRunningModal] = useState(false);
   const [activeRun, setActiveRun] = useState<{
     id: string | null;
@@ -646,6 +660,11 @@ export default function App() {
     setModalResult(null);
     setModalMessage("");
   }, []);
+  const invalidateSpectrum = useCallback(() => {
+    spectrumRevision.current++;
+    setSpectrumResult(null);
+    setSpectrumMessage("");
+  }, []);
   const edit = useCallback(
     (fn: (p: Project) => void) => {
       try {
@@ -665,6 +684,7 @@ export default function App() {
           dispatch({ type: "change", project: next });
           if (!preserve) invalidateResults();
           if (!preserveModes) invalidateModal();
+          invalidateSpectrum();
         }
         return null;
       } catch (e) {
@@ -673,7 +693,7 @@ export default function App() {
         return error;
       }
     },
-    [invalidateResults, invalidateModal],
+    [invalidateResults, invalidateModal, invalidateSpectrum],
   );
   const selectResult = (value: string) => {
     const selectedEnvelope = p.resultEnvelopes.find(
@@ -823,6 +843,7 @@ export default function App() {
     current.current = project;
     dispatch({ type: "reset", project });
     invalidateModal();
+    invalidateSpectrum();
     setLaunchDialog(null);
     setMemberLoadDraft(null);
     setLaunchSection("");
@@ -907,6 +928,7 @@ export default function App() {
     if (!sameAnalysisModel(p, previous)) invalidateResults();
     if (!sameUndampedProject(p, previous)) invalidateModal();
     dispatch({ type: "undo" });
+    invalidateSpectrum();
     setSelection([]);
     clearPlacement();
   };
@@ -916,6 +938,7 @@ export default function App() {
     if (!sameAnalysisModel(p, next)) invalidateResults();
     if (!sameUndampedProject(p, next)) invalidateModal();
     dispatch({ type: "redo" });
+    invalidateSpectrum();
     setSelection([]);
     clearPlacement();
   };
@@ -924,6 +947,7 @@ export default function App() {
       if (
         showCuts ||
         showModalAnalysis ||
+        showSpectrumAnalysis ||
         showMassSources ||
         loadEditor ||
         memberLoadDraft ||
@@ -1176,6 +1200,7 @@ ${execution.historyError}`
     const runId = uid();
     runLock.current = lock;
     setRunningModal(true);
+    invalidateSpectrum();
     setActiveRun({ id: runId, ready: false, cancelling: false });
     setModalMessage("Calculando modos no OOFEM…");
     setModalResult(null);
@@ -1224,6 +1249,88 @@ ${execution.historyError}`
     } finally {
       setActiveRun(null);
       setRunningModal(false);
+      runLock.current = null;
+    }
+  };
+
+  const runSpectrum = async (draft: SpectrumCase) => {
+    if (runLock.current || !modalResult) return;
+    const project = current.current;
+    const modalCase = project.modalCases?.find(
+      ({ id }) => id === draft.modalCaseId,
+    );
+    const spectrum = project.responseSpectra.find(
+      ({ id }) => id === draft.spectrumId,
+    );
+    if (!modalCase || !spectrum) return;
+    const revision = spectrumRevision.current;
+    const lock = { stop: false };
+    runLock.current = lock;
+    setRunningSpectrum(true);
+    setSpectrumResult(null);
+    try {
+      const plan = prepareSpectrumResponse(
+        modalResult,
+        modalCase,
+        spectrum,
+        draft,
+      );
+      const recovered = new Map<
+        number,
+        Pick<AnalysisResult, "displacements" | "reactions" | "members">
+      >();
+      for (const mode of plan.modes) {
+        const runId = uid();
+        setActiveRun({ id: runId, ready: false, cancelling: false });
+        setSpectrumMessage(
+          `Recuperando modo ${mode.number} no OOFEM (${recovered.size + 1} de ${plan.modes.length})…`,
+        );
+        const input = plan.recover(mode.number);
+        const execution = await executeDeck(
+          input.deck,
+          {
+            runId,
+            projectName: project.name,
+            caseName: `${draft.name} · modo ${mode.number}`,
+          },
+          executable,
+          () =>
+            setActiveRun((active) =>
+              active?.id === runId ? { ...active, ready: true } : active,
+            ),
+        );
+        setLastLog(execution.log);
+        if (revision !== spectrumRevision.current) {
+          setSpectrumMessage(
+            "Resposta espectral descartada após alteração do projeto.",
+          );
+          return;
+        }
+        if (lock.stop || execution.log.summary.status === "cancelled") {
+          setSpectrumMessage("Execução espectral cancelada.");
+          return;
+        }
+        if (
+          execution.log.summary.status !== "completed" ||
+          execution.output === null
+        )
+          throw new Error(
+            `O OOFEM falhou no modo ${mode.number}. ${execution.log.summary.message}`,
+          );
+        const response = parseOofemOutput(execution.output, input);
+        plan.checkRecovered(mode.number, response);
+        const { displacements, reactions, members } = response;
+        recovered.set(mode.number, { displacements, reactions, members });
+      }
+      setSpectrumResult(finishSpectrumResponse(plan, recovered));
+      setSpectrumMessage("Resposta espectral concluída.");
+    } catch (error) {
+      setSpectrumMessage(
+        error instanceof Error ? error.message : String(error),
+      );
+    } finally {
+      setActiveRun(null);
+      setRunningSpectrum(false);
       runLock.current = null;
     }
   };
@@ -1804,20 +1911,29 @@ Equilíbrio global verificado. ${outcome.result.panels ? "Consulte os deslocamen
               </button>
             </div>
             <div className="ribbon-group">
-              <button
-                className="tool-button"
-                onClick={() => setShowMassSources(true)}
-              >
-                <Layers3 size={21} />
-                <span>Fontes de massa</span>
-              </button>
-              <button
-                className="tool-button"
-                onClick={() => setShowModalAnalysis(true)}
-              >
-                <ScanSearch size={21} />
-                <span>Análise modal</span>
-              </button>
+              <div className="ribbon-tools">
+                <button
+                  className="tool-button"
+                  onClick={() => setShowMassSources(true)}
+                >
+                  <Layers3 size={21} />
+                  <span>Fontes de massa</span>
+                </button>
+                <button
+                  className="tool-button"
+                  onClick={() => setShowModalAnalysis(true)}
+                >
+                  <ScanSearch size={21} />
+                  <span>Análise modal</span>
+                </button>
+                <button
+                  className="tool-button"
+                  onClick={() => setShowSpectrumAnalysis(true)}
+                >
+                  <ChartNoAxesCombined size={21} />
+                  <span>Resposta espectral</span>
+                </button>
+              </div>
             </div>
             <div className="ribbon-group">
               <button
@@ -2924,6 +3040,46 @@ Equilíbrio global verificado. ${outcome.result.panels ? "Consulte os deslocamen
           onRemove={(id) =>
             edit((project) => {
               project.modalCases = project.modalCases?.filter(
+                (item) => item.id !== id,
+              );
+            })
+          }
+        />
+      )}
+      {showSpectrumAnalysis && (
+        <SpectrumAnalysisDialog
+          project={p}
+          modal={modalResult}
+          result={spectrumResult}
+          running={running || runningSpectrum}
+          canCancel={
+            (runningSpectrum || runningModal) &&
+            !!activeRun?.ready &&
+            !activeRun.cancelling
+          }
+          message={spectrumMessage || (!modalResult ? modalMessage : "")}
+          onClose={() => setShowSpectrumAnalysis(false)}
+          onCancel={() => void cancel()}
+          onSolveModal={(id) => {
+            try {
+              void runModal(exportOofemModal(current.current, id));
+              return null;
+            } catch (error) {
+              return error instanceof Error ? error.message : String(error);
+            }
+          }}
+          onRun={(draft) => void runSpectrum(draft)}
+          onSave={(draft) =>
+            edit((project) => {
+              const cases = (project.spectrumCases ??= []);
+              const index = cases.findIndex(({ id }) => id === draft.id);
+              if (index < 0) cases.push(draft);
+              else cases[index] = draft;
+            })
+          }
+          onRemove={(id) =>
+            edit((project) => {
+              project.spectrumCases = project.spectrumCases?.filter(
                 (item) => item.id !== id,
               );
             })

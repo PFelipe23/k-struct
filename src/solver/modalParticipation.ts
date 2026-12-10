@@ -15,11 +15,11 @@ import { memberAxis } from "../domain/memberOffsets";
 import { beamShearCoefficient } from "../domain/memberStiffness";
 import { sectionProperties } from "../domain/sections";
 import { supportBasis } from "../domain/supports";
-import type { ModalResult } from "./modalResult";
+import type { ModalResult, Mode } from "./modalResult";
 import type { ModalInput } from "./oofem";
 
-type Motion = { translation: Point3; rotation: Point3 };
-type Field = readonly Motion[];
+export type ModalVector = { translation: Point3; rotation: Point3 };
+type Field = readonly ModalVector[];
 
 const nullMotion = { translation: origin, rotation: origin };
 const globalBasis = supportBasis();
@@ -42,10 +42,10 @@ function fieldsOfInfluence(input: ModalInput, direction: Coordinate) {
   const publicNodes = new Map(
     input.project.nodes.map((node) => [node.id, node]),
   );
-  const lifted = new Map<number, Motion>();
+  const lifted = new Map<number, ModalVector>();
   // r is defined on free equations. Slave translations follow the retained
   // equations in the receiver basis, even at eccentric or released ends.
-  const lift = (number: number): Motion => {
+  const lift = (number: number): ModalVector => {
     const previous = lifted.get(number);
     if (previous) return previous;
     const node = input.nodes[number - 1];
@@ -156,62 +156,83 @@ export function modalMassSamples(input: ModalInput) {
       },
     ];
   });
-  const concentrated = [...input.mass.nodalMass].map(([id, m]) => ({
-    index: solverNodes.get(id)!,
-    weights: coordinates.map((axis) => Math.sqrt(m[axis])),
-  }));
-
-  return (field: Field): Float64Array => {
-    const values = new Float64Array(
-      beams.length * (spatial ? 16 : 8) + concentrated.length * 3,
-    );
-    let index = 0;
-    for (const { i, j, x, y, z, points } of beams) {
-      const a = field[i],
-        b = field[j];
-      const ax = dot(a.translation, x),
-        bx = dot(b.translation, x);
-      const az = dot(a.translation, z),
-        bz = dot(b.translation, z);
-      const ary = -dot(a.rotation, y),
-        bry = -dot(b.rotation, y);
-      const ay = dot(a.translation, y),
-        by = dot(b.translation, y);
-      const arz = dot(a.rotation, z),
-        brz = dot(b.rotation, z);
-      const arx = dot(a.rotation, x),
-        brx = dot(b.rotation, x);
-      for (const {
-        s,
-        axialWeight,
-        torsionWeight,
-        zBending,
-        yBending,
-      } of points) {
-        values[index++] = axialWeight * ((1 - s) * ax + s * bx);
-        values[index++] =
-          axialWeight *
-          (zBending[0] * az +
-            zBending[1] * ary +
-            zBending[2] * bz +
-            zBending[3] * bry);
-        if (spatial) {
-          values[index++] =
-            axialWeight *
-            (yBending[0] * ay +
-              yBending[1] * arz +
-              yBending[2] * by +
-              yBending[3] * brz);
-          values[index++] = torsionWeight * ((1 - s) * arx + s * brx);
-        }
+  type Term = { node: number; translation: Point3; rotation: Point3 };
+  const term = (node: number, axis: Point3, u: number, r: number): Term => ({
+    node,
+    translation: scale(axis, u),
+    rotation: scale(axis, r),
+  });
+  const rows: Term[][] = [];
+  for (const { i, j, x, y, z, points } of beams) {
+    for (const {
+      s,
+      axialWeight: a,
+      torsionWeight: t,
+      zBending: nz,
+      yBending: ny,
+    } of points) {
+      rows.push([term(i, x, a * (1 - s), 0), term(j, x, a * s, 0)]);
+      rows.push([
+        term(i, z, a * nz[0], 0),
+        term(i, y, 0, -a * nz[1]),
+        term(j, z, a * nz[2], 0),
+        term(j, y, 0, -a * nz[3]),
+      ]);
+      if (spatial) {
+        rows.push([
+          term(i, y, a * ny[0], 0),
+          term(i, z, 0, a * ny[1]),
+          term(j, y, a * ny[2], 0),
+          term(j, z, 0, a * ny[3]),
+        ]);
+        rows.push([term(i, x, 0, t * (1 - s)), term(j, x, 0, t * s)]);
       }
     }
-    for (const { index: node, weights } of concentrated)
-      for (const [i, axis] of coordinates.entries()) {
-        values[index++] = weights[i] * field[node].translation[axis];
-      }
-    return values;
+  }
+  for (const [id, mass] of input.mass.nodalMass)
+    for (const axis of coordinates) {
+      const weight = Math.sqrt(mass[axis]);
+      if (weight)
+        rows.push([term(solverNodes.get(id)!, globalBasis[axis], weight, 0)]);
+    }
+
+  const sample = (field: Field) =>
+    Float64Array.from(rows, (row) =>
+      row.reduce(
+        (value, { node, translation, rotation }) =>
+          value +
+          dot(translation, field[node].translation) +
+          dot(rotation, field[node].rotation),
+        0,
+      ),
+    );
+  // If M = BᵀB, the same interpolation terms yield Mφ by applying Bᵀ to Bφ.
+  const apply = (field: Field): ModalVector[] => {
+    const values = sample(field);
+    const result = input.nodes.map(() => ({
+      translation: { ...origin },
+      rotation: { ...origin },
+    }));
+    rows.forEach((row, i) => {
+      for (const { node, translation, rotation } of row)
+        for (const axis of coordinates) {
+          result[node].translation[axis] += values[i] * translation[axis];
+          result[node].rotation[axis] += values[i] * rotation[axis];
+        }
+    });
+    return result;
   };
+  return Object.assign(sample, { apply });
+}
+
+export function modalMotion(result: ModalResult, mode: Mode): ModalVector[] {
+  return result.input.nodes.map(({ number }) => {
+    const q = mode.shape[number];
+    return {
+      translation: { x: q.ux, y: q.uy, z: q.uz },
+      rotation: scale({ x: q.rx, y: q.ry, z: q.rz }, 1 / result.length),
+    };
+  });
 }
 
 function inner(a: Float64Array, b: Float64Array) {
@@ -222,8 +243,10 @@ function inner(a: Float64Array, b: Float64Array) {
   return value;
 }
 
-export function modalParticipation(result: ModalResult) {
-  const sample = modalMassSamples(result.input);
+export function modalParticipation(
+  result: ModalResult,
+  sample = modalMassSamples(result.input),
+) {
   const axes =
     result.input.project.mode === "planar"
       ? (["x", "z"] as const)
@@ -255,15 +278,7 @@ export function modalParticipation(result: ModalResult) {
     };
   });
   for (const mode of result.modes) {
-    const values = sample(
-      result.input.nodes.map(({ number }) => {
-        const q = mode.shape[number];
-        return {
-          translation: { x: q.ux, y: q.uy, z: q.uz },
-          rotation: scale({ x: q.rx, y: q.ry, z: q.rz }, 1 / result.length),
-        };
-      }),
-    );
+    const values = sample(modalMotion(result, mode));
     const generalizedMass = inner(values, values);
     if (!(generalizedMass > 0))
       throw new Error(`Massa generalizada nula no modo ${mode.number}.`);

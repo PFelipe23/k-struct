@@ -315,3 +315,20 @@ A seleção de um modo inicia a animação dos deslocamentos normalizados, inter
 ## KS-57 — Espectros de resposta
 
 O cadastro `responseSpectra` conserva período em segundos, unidade de pseudoaceleração, amortecimento, escala, gravidade e origem. A consulta interpola entre pontos e converte a ordenada escalada para m/s². A migração para v36 aceita as duas variantes de v33, com fontes de massa ou espectros de resposta, e conserva os casos modais e amortecimentos dos formatos v34 e v35.
+
+## KS-58 — Resposta espectral por direção
+
+O formato v36 permite salvar `spectrumCases`, com referências ao caso modal e ao espectro, direção global de excitação, método, fonte de amortecimento e números dos modos selecionados. Uma lista vazia usa todos os modos encontrados pelo solver. A prévia mostra a curva de pseudoaceleração escalada em SI. A resposta usa interpolação de Sa(T) sem extrapolação. A seleção exige frequências positivas e massa ativa na direção escolhida. O amortecimento pode vir do espectro ou de uma definição aplicada à revisão modal atual. A segunda opção exige que cada modo tenha 0 < ζ < 1 e coincida com o amortecimento da curva dentro de 10⁻⁸ em ζ. Em caso de incompatibilidade, o caso indica o modo que precisa de ajuste.
+
+Para cada modo, o operador de massa da KS-55 aplica a mesma interpolação e sua transposta para obter Mφ. O OOFEM recupera reações e esforços elásticos por uma etapa estática com forças equivalentes λMφ, incluindo componentes rotacionais e nós da malha. A montagem reutiliza a geometria, os materiais, os apoios e os vínculos do caso modal. A leitura verifica equilíbrio global e compara os deslocamentos recuperados à forma modal. O fator assinado ΓSa(T)/λ escala os deslocamentos, reações e esforços de cada modo antes da combinação. Isso torna as amplitudes independentes da normalização e do sinal arbitrário do autovetor. Os esforços são valores nas extremidades dos elementos da malha, incluindo ambos os lados dos nós carregados por forças modais equivalentes. As reações correspondem à resposta modal relativa incluída na seleção.
+
+Para cada componente, SRSS dá √ΣᵢRᵢ². A CQC de Der Kiureghian dá √ΣᵢΣⱼρᵢⱼRᵢRⱼ, mantendo o sinal de cada Rᵢ até a soma. Para r = ωⱼ/ωᵢ ≤ 1, a correlação de amortecimento viscoso é
+
+```text
+ρᵢⱼ = 8 √(ζᵢζⱼ) (ζᵢ + rζⱼ) r^(3/2)
+      / [(1 − r²)² + 4ζᵢζⱼ r(1 + r²) + 4(ζᵢ² + ζⱼ²)r²]
+```
+
+A diagonal vale 1. Em frequências coincidentes, a correlação tende a 2√(ζᵢζⱼ)/(ζᵢ+ζⱼ), igual a 1 com amortecimentos iguais. A SRSS toma as correlações cruzadas como zero e sinaliza frequências próximas ou coincidentes. A interface também sinaliza quando a seleção contém apenas parte de um grupo próximo. A cobertura soma a massa participante dos modos escolhidos e usa como denominador a massa ativa da KS-55 na direção de excitação. [Referência CQC](https://docs.csiamerica.com/manuals/sap2000/CSiRefer.pdf)
+
+`SpectrumResult` é o tipo de máximos estimados por componente para uma única direção. A recuperação estática é intermediária e alimenta somente o cálculo espectral. Os resultados ficam em memória e são descartados ao alterar o projeto ou recalcular a base modal. A interface e o CSV identificam direção, espectro, método, amortecimento e origem modal. Combinações lineares, envelopes simultâneos e dimensionamento usam os tipos já existentes. [Validação espectral](VALIDATION.md#ks-58--resposta-espectral)

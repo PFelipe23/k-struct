@@ -10,12 +10,17 @@ type BrowserWithModal = Window & {
   isTauri: boolean;
 };
 
-async function nativeModal(page: Page, frame = false) {
+async function nativeModal(page: Page, frame = false, recover = false) {
   const fixture = await readFile(
     new URL("../fixtures/modal-oofem.txt", import.meta.url),
     "utf8",
   );
   await page.exposeFunction("runModalFixture", (deck: string) => {
+    if (recover && deck.includes("recuperacao de resposta modal")) {
+      expect(deck).toContain("StaticStructural");
+      expect(deck).toContain("NodalLoad ");
+      return runDeckWithLog(deck, process.env.OOFEM_BIN!);
+    }
     expect(deck).toMatch(/EigenValueDynamic nroot [12]/);
     if (frame) expect(deck).toContain("Beam3d ");
     else
@@ -391,4 +396,101 @@ test("anima o modo selecionado em perspectiva e aponta déficit de cobertura", a
     .getByRole("spinbutton", { name: "Cobertura desejada (%)" })
     .fill("94");
   await expect(deficit).toHaveCount(0);
+});
+
+test("calcula e exporta máximos espectrais separados dos resultados simultâneos", async ({
+  page,
+}) => {
+  test.skip(
+    !process.env.OOFEM_BIN,
+    "Configure OOFEM_BIN para recuperar as respostas modais.",
+  );
+  test.slow();
+  await nativeModal(page, false, true);
+  await page.goto("/");
+  const project = oscillator();
+  project.responseSpectra = [
+    {
+      id: "R",
+      name: "Patamar elástico",
+      source: "Referência de 2 m/s²",
+      ordinateKind: "pseudo-acceleration",
+      ordinateUnit: "m/s²",
+      dampingRatio: 0.05,
+      scaleFactor: 1,
+      gravity: 9.80665,
+      points: [
+        { period: 0, ordinate: 2 },
+        { period: 2, ordinate: 2 },
+      ],
+    },
+  ];
+  await openProjectInBrowser(
+    page,
+    "espectral.kstruct.json",
+    serializeProject(project),
+  );
+  await button(page, "Análise").click();
+  await button(page, "Resposta espectral").click();
+  const ui = page.getByRole("dialog", { name: "Resposta espectral" });
+  await expect(
+    ui.getByRole("img", { name: /Curva de pseudoaceleração espectral/ }),
+  ).toBeVisible();
+  await ui.getByLabel("Combinação modal").selectOption("CQC");
+  await button(page, "Salvar caso espectral").click();
+  await button(page, "Calcular modos do caso").click();
+  await expect(button(page, "Cancelar execução espectral")).toBeEnabled();
+  await page.evaluate(async () =>
+    (window as unknown as BrowserWithModal).completeModal?.(),
+  );
+  await expect(ui.getByRole("checkbox", { name: "Modo 1" })).toBeChecked();
+  await button(page, "Calcular resposta espectral").click();
+  await expect(button(page, "Cancelar execução espectral")).toBeEnabled();
+  await page.evaluate(async () =>
+    (window as unknown as BrowserWithModal).completeModal?.(),
+  );
+  await expect(ui.getByRole("status")).toHaveText(
+    "Resposta espectral concluída.",
+  );
+  const results = ui.getByRole("region", { name: "Resultados espectrais" });
+  await expect(results).toContainText("CQC · excitação X");
+  await expect(results).toContainText("cobertura dos modos usados 100%");
+  await expect(results).toContainText("podem ocorrer em instantes distintos");
+  await expect(
+    results.getByRole("table", { name: "Deslocamentos máximos globais" }),
+  ).toContainText("50");
+  await results.getByLabel("Grandeza espectral").selectOption("reactions");
+  await expect(
+    results
+      .getByRole("table", { name: "Reações máximas globais" })
+      .getByRole("cell", { name: "2", exact: true }),
+  ).toBeVisible();
+
+  await page.evaluate(() => {
+    (window as unknown as BrowserWithModal).isTauri = false;
+  });
+  const exported = page.waitForEvent("download");
+  await button(page, "Exportar resposta espectral (CSV em SI)").click();
+  const file = await exported;
+  expect(file.suggestedFilename()).toBe("kstruct-resposta-espectral.csv");
+  const csv = await readFile((await file.path())!, "utf8");
+  expect(csv).toContain('"resposta_espectral";"Espectral 1";"CQC";"X"');
+  expect(csv).toContain('"amortecimento_modal";1;"";"";"ζ";5;"%"');
+  const force = csv.match(/"reacao";"M1";"";"";"FX";([^;]+);"N"/)?.[1];
+  expect(Number(force)).toBeCloseTo(2000, 6);
+  expect(csv).toContain("sem simultaneidade");
+
+  await button(page, "Fechar resposta espectral").click();
+  const downloaded = page.waitForEvent("download");
+  await button(page, "Salvar projeto").click();
+  const data = await readFile((await (await downloaded).path())!, "utf8");
+  expect(parseProject(data).spectrumCases?.[0]).toMatchObject({
+    method: "CQC",
+    direction: "x",
+    spectrumId: "R",
+  });
+  await openProjectInBrowser(page, "espectral-reaberto.kstruct.json", data);
+  await button(page, "Resposta espectral").click();
+  await expect(ui.getByLabel("Combinação modal")).toHaveValue("CQC");
+  await expect(results).toHaveCount(0);
 });

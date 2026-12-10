@@ -866,10 +866,18 @@ export const responseSpectrumSchema = z.strictObject({
   dampingRatio: finite.positive().lt(1),
   scaleFactor: finite.positive(),
   gravity: finite.positive(),
-  points: z.array(responseSpectrumPointSchema).min(2).max(10000).refine(
-    (points) => points.every((point, index) => index === 0 || point.period > points[index - 1].period),
-    "Os períodos devem estar em ordem crescente e sem repetição.",
-  ),
+  points: z
+    .array(responseSpectrumPointSchema)
+    .min(2)
+    .max(10000)
+    .refine(
+      (points) =>
+        points.every(
+          (point, index) =>
+            index === 0 || point.period > points[index - 1].period,
+        ),
+      "Os períodos devem estar em ordem crescente e sem repetição.",
+    ),
 });
 const projectV32 = z.strictObject({
   ...projectV31.shape,
@@ -1014,16 +1022,33 @@ const projectV34 = projectV33Shape
     modalCases: z.array(modalCaseV34).max(100).optional(),
   })
   .superRefine(refineModalCases);
-const projectV35Shape = projectV33Shape
-  .extend({
-    schemaVersion: z.literal(35),
-    modalCases: z.array(modalCaseSchema).max(100).optional(),
-  });
+const projectV35Shape = projectV33Shape.extend({
+  schemaVersion: z.literal(35),
+  modalCases: z.array(modalCaseSchema).max(100).optional(),
+});
 const projectV35 = projectV35Shape.superRefine(refineModalCases);
+const spectrumCaseSchema = z.strictObject({
+  id,
+  name: text,
+  modalCaseId: id,
+  spectrumId: id,
+  direction: z.enum(["x", "y", "z"]),
+  method: z.enum(["SRSS", "CQC"]),
+  damping: z.enum(["spectrum", "modal"]),
+  modes: z
+    .array(z.number().int().min(1).max(modalModeLimit))
+    .max(modalModeLimit)
+    .refine(
+      (modes) => new Set(modes).size === modes.length,
+      "Modos repetidos no caso espectral.",
+    ),
+});
+export type SpectrumCase = z.infer<typeof spectrumCaseSchema>;
 export const projectSchema = projectV35Shape
   .extend({
     schemaVersion: z.literal(36),
     responseSpectra: z.array(responseSpectrumSchema).max(100),
+    spectrumCases: z.array(spectrumCaseSchema).max(100).optional(),
   })
   .superRefine(refineModalCases);
 export type MassSource = z.infer<typeof massSourceSchema>;
@@ -1061,7 +1086,11 @@ export const defaultElasticProperties = {
 export type Project = z.infer<typeof projectSchema>;
 export type ResponseSpectrum = Project["responseSpectra"][number];
 export function sameUndampedProject(a: Project, b: Project) {
-  const withoutDamping = (project: Project) => ({
+  const withoutDamping = ({
+    responseSpectra: _spectra,
+    spectrumCases: _spectrumCases,
+    ...project
+  }: Project) => ({
     ...project,
     modalCases: project.modalCases?.map(
       ({ damping: _damping, ...modalCase }) => modalCase,
@@ -1076,12 +1105,16 @@ export function sameAnalysisModel(a: Project, b: Project) {
     sectionCuts: _cutsA,
     massSources: _sourcesA,
     modalCases: _modalA,
+    responseSpectra: _spectraA,
+    spectrumCases: _spectrumCasesA,
     ...modelA
   } = a;
   const {
     sectionCuts: _cutsB,
     massSources: _sourcesB,
     modalCases: _modalB,
+    responseSpectra: _spectraB,
+    spectrumCases: _spectrumCasesB,
     ...modelB
   } = b;
   return JSON.stringify(modelA) === JSON.stringify(modelB);
@@ -1284,9 +1317,13 @@ export function parseProject(source: string): Project {
   // Current project factories are also used by migration fixtures that downgrade
   // the version number. An empty new registry carries no information in an older schema.
   if (
-    value && typeof value === "object" && "schemaVersion" in value &&
-    typeof value.schemaVersion === "number" && value.schemaVersion < 33 &&
-    "responseSpectra" in value && Array.isArray(value.responseSpectra) &&
+    value &&
+    typeof value === "object" &&
+    "schemaVersion" in value &&
+    typeof value.schemaVersion === "number" &&
+    value.schemaVersion < 33 &&
+    "responseSpectra" in value &&
+    Array.isArray(value.responseSpectra) &&
     value.responseSpectra.length === 0
   ) {
     const legacyValue = { ...value };
@@ -1709,7 +1746,11 @@ export function parseProject(source: string): Project {
   ) {
     const old = projectV35.safeParse(value);
     if (old.success)
-      value = { ...old.data, schemaVersion: 36, responseSpectra: old.data.responseSpectra ?? [] };
+      value = {
+        ...old.data,
+        schemaVersion: 36,
+        responseSpectra: old.data.responseSpectra ?? [],
+      };
   }
   const parsed = projectSchema.safeParse(value);
   if (!parsed.success) {
@@ -1804,12 +1845,26 @@ export function referenceErrors(p: Project): string[] {
     p.analysisCases,
     p.resultCombinations,
     p.resultEnvelopes,
+    p.responseSpectra,
+    p.spectrumCases ?? [],
     p.selectionGroups,
     p.diaphragms ?? [],
     ...Object.values(p.guides),
   ]) {
     if (new Set(list.map((v) => v.id)).size !== list.length)
       errors.push("Há identificadores duplicados no projeto.");
+  }
+  for (const c of p.spectrumCases ?? []) {
+    if (!p.modalCases?.some(({ id }) => id === c.modalCaseId))
+      errors.push(
+        `O caso espectral “${c.name}” exige um caso modal cadastrado.`,
+      );
+    if (!p.responseSpectra.some(({ id }) => id === c.spectrumId))
+      errors.push(`O caso espectral “${c.name}” exige um espectro cadastrado.`);
+    if (p.mode === "planar" && c.direction === "y")
+      errors.push(
+        `A excitação Y do caso espectral “${c.name}” exige um modelo espacial.`,
+      );
   }
   if (p.selectionGroups.length) {
     const ids = projectObjectIds(p);

@@ -31,6 +31,7 @@ O editor trabalha com projetos **planos XZ** ou **espaciais XYZ** e usa a mesma 
 - Resolver a estática linear com `Beam2d` ou `Beam3d`. Consultar os seis componentes de reações, deslocamentos e esforços no modelo espacial, além de deformada, diagramas, CSV e saída do OOFEM.
 - Invalidar resultados após alterações. Verificar conectividade, apoios de cada componente e equilíbrio global antes de apresentar resultados.
 - Cadastrar amortecimento por modo ou por dois pontos de Rayleigh no caso modal. Confira a curva e os valores nos modos calculados antes de aplicar a definição salva.
+- Em **Análise → Resposta espectral**, escolha uma direção, um espectro e os modos. Consulte e exporte os máximos estimados por componente com SRSS ou CQC.
 
 No navegador, use o editor e a exportação de entrada. O botão **Analisar** executa o solver nativo na aplicação desktop.
 
