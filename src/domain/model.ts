@@ -853,6 +853,24 @@ const massSourceSchema = z.strictObject({
     .array(z.strictObject({ patternId: id, factor: finite }))
     .max(100),
 });
+const responseSpectrumPointSchema = z.strictObject({
+  period: finite.nonnegative(),
+  ordinate: finite.nonnegative(),
+});
+export const responseSpectrumSchema = z.strictObject({
+  id,
+  name: text,
+  source: text,
+  ordinateKind: z.literal("pseudo-acceleration"),
+  ordinateUnit: z.enum(["g", "m/s²"]),
+  dampingRatio: finite.positive().lt(1),
+  scaleFactor: finite.positive(),
+  gravity: finite.positive(),
+  points: z.array(responseSpectrumPointSchema).min(2).max(10000).refine(
+    (points) => points.every((point, index) => index === 0 || point.period > points[index - 1].period),
+    "Os períodos devem estar em ordem crescente e sem repetição.",
+  ),
+});
 const projectV32 = z.strictObject({
   ...projectV31.shape,
   schemaVersion: z.literal(32),
@@ -861,6 +879,7 @@ const projectV32 = z.strictObject({
 const projectV33Shape = projectV32.extend({
   schemaVersion: z.literal(33),
   massSources: z.array(massSourceSchema).max(100).optional(),
+  responseSpectra: z.array(responseSpectrumSchema).max(100).optional(),
 });
 function refineMassSources(
   project: Pick<
@@ -995,10 +1014,16 @@ const projectV34 = projectV33Shape
     modalCases: z.array(modalCaseV34).max(100).optional(),
   })
   .superRefine(refineModalCases);
-export const projectSchema = projectV33Shape
+const projectV35Shape = projectV33Shape
   .extend({
     schemaVersion: z.literal(35),
     modalCases: z.array(modalCaseSchema).max(100).optional(),
+  });
+const projectV35 = projectV35Shape.superRefine(refineModalCases);
+export const projectSchema = projectV35Shape
+  .extend({
+    schemaVersion: z.literal(36),
+    responseSpectra: z.array(responseSpectrumSchema).max(100),
   })
   .superRefine(refineModalCases);
 export type MassSource = z.infer<typeof massSourceSchema>;
@@ -1034,6 +1059,7 @@ export const defaultElasticProperties = {
   alpha: 0,
 } as const;
 export type Project = z.infer<typeof projectSchema>;
+export type ResponseSpectrum = Project["responseSpectra"][number];
 export function sameUndampedProject(a: Project, b: Project) {
   const withoutDamping = (project: Project) => ({
     ...project,
@@ -1126,7 +1152,8 @@ function defaultGuides(): Project["guides"] {
 export function createProject(mode: Project["mode"] = "planar"): Project {
   return {
     format: "kstruct",
-    schemaVersion: 35,
+    schemaVersion: 36,
+    responseSpectra: [],
     meshConnections: [],
     selectionGroups: [],
     id: uid(),
@@ -1253,6 +1280,18 @@ export function parseProject(source: string): Project {
     value = JSON.parse(source);
   } catch {
     throw new Error("O arquivo não contém um JSON válido.");
+  }
+  // Current project factories are also used by migration fixtures that downgrade
+  // the version number. An empty new registry carries no information in an older schema.
+  if (
+    value && typeof value === "object" && "schemaVersion" in value &&
+    typeof value.schemaVersion === "number" && value.schemaVersion < 33 &&
+    "responseSpectra" in value && Array.isArray(value.responseSpectra) &&
+    value.responseSpectra.length === 0
+  ) {
+    const legacyValue = { ...value };
+    delete legacyValue.responseSpectra;
+    value = legacyValue;
   }
   // Preserve explicit object references when a legacy file already includes groups.
   let oldGroups: unknown = [];
@@ -1662,6 +1701,16 @@ export function parseProject(source: string): Project {
     const old = projectV34.safeParse(value);
     if (old.success) value = { ...old.data, schemaVersion: 35 };
   }
+  if (
+    value &&
+    typeof value === "object" &&
+    "schemaVersion" in value &&
+    value.schemaVersion === 35
+  ) {
+    const old = projectV35.safeParse(value);
+    if (old.success)
+      value = { ...old.data, schemaVersion: 36, responseSpectra: old.data.responseSpectra ?? [] };
+  }
   const parsed = projectSchema.safeParse(value);
   if (!parsed.success) {
     const modalCaseIssue = parsed.error.issues.find(
@@ -1719,7 +1768,7 @@ export function parseProject(source: string): Project {
       );
     }
     throw new Error(
-      "Formato incompatível. Use um projeto KStruct da versão 1 à 32, com valores numéricos finitos.",
+      "Formato incompatível. Use um projeto KStruct da versão 1 à 36, com valores numéricos finitos.",
     );
   }
   normalizeSlabPressureVertices(parsed.data);

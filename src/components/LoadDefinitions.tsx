@@ -14,14 +14,17 @@ import {
   type Project,
   type ResultEnvelope,
   type ResultCombination,
+  type ResponseSpectrum,
 } from "../domain/model";
+import { parseSpectrumTable, querySpectrum } from "../domain/responseSpectrum";
 import { selfWeightSummary } from "../domain/selfWeight";
 
 export type LoadDefinitionsPage =
   | "patterns"
   | "cases"
   | "combinations"
-  | "envelopes";
+  | "envelopes"
+  | "spectra";
 type Definitions = Pick<
   Project,
   | "loadPatterns"
@@ -29,6 +32,7 @@ type Definitions = Pick<
   | "resultCombinations"
   | "resultEnvelopes"
   | "combinationProfile"
+  | "responseSpectra"
 >;
 type DefinitionSelection = {
   patternId: string;
@@ -106,6 +110,15 @@ export default function LoadDefinitions({
     project.combinationProfile,
   );
   const [envelopes, setEnvelopes] = useState(project.resultEnvelopes);
+  const [spectra, setSpectra] = useState(project.responseSpectra);
+  const [spectrumId, setSpectrumId] = useState(project.responseSpectra[0]?.id ?? "");
+  const [spectrumText, setSpectrumText] = useState("");
+  const [spectrumPreview, setSpectrumPreview] = useState<ReturnType<typeof parseSpectrumTable> | null>(null);
+  const [spectrumDelimiter, setSpectrumDelimiter] = useState<"auto" | "," | ";" | "\t">("auto");
+  const [spectrumDecimal, setSpectrumDecimal] = useState<"auto" | "." | ",">("auto");
+  const [spectrumHeader, setSpectrumHeader] = useState<"auto" | "header" | "no-header">("auto");
+  const [spectrumQuery, setSpectrumQuery] = useState("1");
+  const [spectrumImportError, setSpectrumImportError] = useState("");
   const [patternId, setPatternId] = useState(initialPatternId);
   const [caseId, setCaseId] = useState(initialCaseId);
   const [combinationId, setCombinationId] = useState(initialCombinationId);
@@ -138,6 +151,7 @@ export default function LoadDefinitions({
       selfWeight.slabs.reduce((sum, load) => sum + load.totalZ, 0),
   };
   const envelope = envelopes.find((item) => item.id === envelopeId);
+  const spectrum = spectra.find((item) => item.id === spectrumId);
   const editingCase = page === "cases";
   const definitions = editingCase ? cases : combinations;
   const setDefinitions = editingCase ? setCases : setCombinations;
@@ -150,6 +164,21 @@ export default function LoadDefinitions({
   const availableSource = sources.find((source) =>
     definition?.factors.every((f) => f.sourceId !== source.id),
   );
+  const updateSpectrum = (changes: Partial<ResponseSpectrum>) => {
+    setSpectra((current) => current.map((item) => item.id === spectrumId ? { ...item, ...changes } : item));
+    setSpectrumImportError("");
+  };
+  const addSpectrum = () => {
+    if (spectra.length >= 100) return;
+    const item: ResponseSpectrum = {
+      id: uid(), name: nextName("Espectro ", spectra), source: "",
+      ordinateKind: "pseudo-acceleration", ordinateUnit: "g",
+      dampingRatio: 0.05, scaleFactor: 1, gravity: 9.80665,
+      points: [{ period: 0, ordinate: 0 }, { period: 1, ordinate: 1 }],
+    };
+    setSpectra((current) => [...current, item]); setSpectrumId(item.id);
+    setPage("spectra"); setError("");
+  };
 
   useEffect(() => {
     const element = dialog.current!;
@@ -287,6 +316,18 @@ export default function LoadDefinitions({
   );
   const apply = (event: FormEvent) => {
     event.preventDefault();
+    if (page === "spectra") {
+      if (spectra.some((item) => !item.name.trim() || !item.source.trim())) {
+        setError("Informe o nome e a origem de cada espectro."); return;
+      }
+      const problem = onApply({
+        loadPatterns: patterns, analysisCases, resultCombinations,
+        resultEnvelopes: envelopes, combinationProfile: profile,
+        responseSpectra: spectra.map((item) => ({ ...item, name: item.name.trim(), source: item.source.trim() })),
+      }, { patternId, caseId, combinationId: "", envelopeId: "" });
+      if (problem) setError(problem); else onClose();
+      return;
+    }
     const loadPatterns = patterns.map((item) => ({
       ...item,
       name: item.name.trim(),
@@ -336,6 +377,7 @@ export default function LoadDefinitions({
         resultCombinations,
         resultEnvelopes,
         combinationProfile: profile,
+        responseSpectra: spectra,
       },
       {
         patternId,
@@ -386,6 +428,7 @@ export default function LoadDefinitions({
               ["cases", "Casos estáticos"],
               ["combinations", "Combinações lineares"],
               ["envelopes", "Envelopes"],
+              ["spectra", "Espectros"],
             ] as const
           ).map(([key, label]) => (
             <button
@@ -401,7 +444,74 @@ export default function LoadDefinitions({
             </button>
           ))}
         </div>
-        {page === "patterns" ? (
+        {page === "spectra" ? (
+          <div className="load-definition-fields">
+            <div className="definition-picker">
+              <label>
+                Espectro para editar
+                <select aria-label="Espectro para editar" value={spectrumId} onChange={(event) => setSpectrumId(event.target.value)}>
+                  {spectra.map((item) => <option key={item.id} value={item.id}>{item.name || "Espectro sem nome"}</option>)}
+                </select>
+              </label>
+              <button type="button" onClick={addSpectrum} disabled={spectra.length >= 100}><Plus size={14} />Novo espectro</button>
+              <button type="button" disabled={!spectrum} onClick={() => {
+                const next = spectra.filter((item) => item.id !== spectrumId);
+                setSpectra(next); setSpectrumId(next[0]?.id ?? ""); setError("");
+              }}><Trash2 size={14} />Excluir espectro</button>
+            </div>
+            {!spectrum ? <p>Nenhum espectro cadastrado. Crie um para guardar um registro de resposta espectral.</p> : <>
+              <div className="load-definition-fields">
+                <label>Nome<input aria-label="Nome do espectro" maxLength={120} value={spectrum.name} onChange={(event) => updateSpectrum({ name: event.target.value })} /></label>
+                <label>Origem / referência<input aria-label="Origem do espectro" maxLength={120} value={spectrum.source} onChange={(event) => updateSpectrum({ source: event.target.value })} placeholder="Norma, estudo ou arquivo de origem" /></label>
+                <label>Ordenada<select aria-label="Unidade da ordenada" value={spectrum.ordinateUnit} onChange={(event) => updateSpectrum({ ordinateUnit: event.target.value as ResponseSpectrum["ordinateUnit"] })}><option value="g">Aceleração (g)</option><option value="m/s²">Aceleração (m/s²)</option></select></label>
+                <label>Amortecimento (%)<input aria-label="Amortecimento do espectro" type="number" min="0.01" max="99.99" step="any" value={spectrum.dampingRatio * 100} onChange={(event) => updateSpectrum({ dampingRatio: Number(event.target.value) / 100 })} /></label>
+                <label>Fator de escala<input aria-label="Fator de escala do espectro" type="number" min="0.000001" step="any" value={spectrum.scaleFactor} onChange={(event) => updateSpectrum({ scaleFactor: Number(event.target.value) })} /></label>
+                <label>Gravidade (m/s²)<input aria-label="Gravidade do espectro" type="number" min="0.000001" step="any" value={spectrum.gravity} onChange={(event) => updateSpectrum({ gravity: Number(event.target.value) })} /></label>
+              </div>
+              <fieldset className="case-factors">
+                <legend>Importar pontos de CSV ou TSV</legend>
+                <p>Uma linha por ponto: período em segundos e aceleração na unidade selecionada. A prévia valida todos os dados antes de aplicar.</p>
+                <label>Tabela colada<textarea aria-label="Tabela CSV ou TSV do espectro" rows={5} value={spectrumText} onChange={(event) => { setSpectrumText(event.target.value); setSpectrumPreview(null); setSpectrumImportError(""); }} placeholder={'Período;Aceleração\n0;0\n0,5;0,8\n1;0,45'} /></label>
+                <div className="load-definition-fields">
+                  <label>Separador<select aria-label="Separador da importação" value={spectrumDelimiter} onChange={(event) => setSpectrumDelimiter(event.target.value as typeof spectrumDelimiter)}><option value="auto">Detectar</option><option value=";">Ponto e vírgula</option><option value=",">Vírgula</option><option value="\t">Tabulação (TSV)</option></select></label>
+                  <label>Decimal<select aria-label="Separador decimal da importação" value={spectrumDecimal} onChange={(event) => setSpectrumDecimal(event.target.value as typeof spectrumDecimal)}><option value="auto">Detectar</option><option value=",">Vírgula</option><option value=".">Ponto</option></select></label>
+                  <label>Cabeçalho<select aria-label="Cabeçalho da importação" value={spectrumHeader} onChange={(event) => setSpectrumHeader(event.target.value as typeof spectrumHeader)}><option value="auto">Detectar</option><option value="header">Primeira linha é cabeçalho</option><option value="no-header">Sem cabeçalho</option></select></label>
+                </div>
+                <div className="modal-actions">
+                  <button type="button" onClick={() => { try { setSpectrumPreview(parseSpectrumTable(spectrumText, { delimiter: spectrumDelimiter, decimal: spectrumDecimal, header: spectrumHeader === "auto" ? "auto" : spectrumHeader === "header" })); setSpectrumImportError(""); } catch (cause) { setSpectrumPreview(null); setSpectrumImportError(cause instanceof Error ? cause.message : String(cause)); } }}>Validar prévia</button>
+                  {spectrumPreview && <button type="button" className="primary" onClick={() => { updateSpectrum({ points: spectrumPreview.points }); setSpectrumImportError(`${spectrumPreview.points.length} pontos validados; separador ${spectrumPreview.delimiter === "\t" ? "tabulação" : spectrumPreview.delimiter} e decimal ${spectrumPreview.decimal === "," ? "vírgula" : "ponto"}.`); setSpectrumPreview(null); }}>Aplicar prévia</button>}
+                </div>
+                {spectrumPreview && <p role="status">Prévia válida: {spectrumPreview.points.length} pontos, de {spectrumPreview.points[0].period} s a {spectrumPreview.points.at(-1)?.period} s.</p>}
+                {spectrumImportError && <p role={spectrumPreview ? "status" : "alert"}>{spectrumImportError}</p>}
+              </fieldset>
+              <fieldset className="case-factors">
+                <legend>Pontos cadastrados ({spectrum.points.length})</legend>
+                <div className="definition-picker"><span>Período (s) · Aceleração ({spectrum.ordinateUnit})</span><button type="button" disabled={spectrum.points.length >= 10000} onClick={() => updateSpectrum({ points: [...spectrum.points, { period: (spectrum.points.at(-1)?.period ?? 0) + 0.1, ordinate: 0 }] })}><Plus size={14} />Adicionar ponto</button></div>
+                {spectrum.points.map((point, index) => <div className="definition-picker" key={`${spectrum.id}-${index}`}>
+                  <label>Período (s)<input aria-label={`Período do ponto ${index + 1}`} type="number" min="0" step="any" value={point.period} onChange={(event) => { const points = [...spectrum.points]; points[index] = { ...point, period: Number(event.target.value) }; points.sort((a, b) => a.period - b.period); updateSpectrum({ points }); }} /></label>
+                  <label>Aceleração ({spectrum.ordinateUnit})<input aria-label={`Aceleração do ponto ${index + 1}`} type="number" min="0" step="any" value={point.ordinate} onChange={(event) => { const points = [...spectrum.points]; points[index] = { ...point, ordinate: Number(event.target.value) }; updateSpectrum({ points }); }} /></label>
+                  <button type="button" aria-label={`Remover ponto ${index + 1}`} disabled={spectrum.points.length <= 2} onClick={() => updateSpectrum({ points: spectrum.points.filter((_, i) => i !== index) })}>Remover</button>
+                </div>)}
+              </fieldset>
+              <fieldset className="case-factors">
+                <legend>Consultar ordenada</legend>
+                <label>Período (s)<input aria-label="Período para consulta" type="number" min="0" step="any" value={spectrumQuery} onChange={(event) => setSpectrumQuery(event.target.value)} /></label>
+                {(() => { const result = querySpectrum(spectrum, Number(spectrumQuery)); const display = (value: number) => value.toLocaleString("pt-BR", { maximumFractionDigits: 6 }); return result.status === "out-of-range" ? <p role="status">Sem extrapolação: o período consultado deve ficar entre {result.minimum} s e {result.maximum} s.</p> : <p role="status">Interpolação linear: original {display(result.ordinate)} {spectrum.ordinateUnit} · escalada {display(result.scaledOrdinate)} {spectrum.ordinateUnit} = {display(result.acceleration)} m/s².</p>; })()}
+                <svg role="img" aria-label={`Gráfico do espectro ${spectrum.name}`} viewBox="0 0 320 110" width="100%" height="150" preserveAspectRatio="none">
+                  <line x1="12" y1="92" x2="308" y2="92" stroke="currentColor" opacity="0.5" />
+                  <line x1="12" y1="8" x2="12" y2="92" stroke="currentColor" opacity="0.5" />
+                  <polyline fill="none" stroke="currentColor" strokeWidth="2" points={(() => {
+                    const minT = spectrum.points[0]?.period ?? 0;
+                    const maxT = spectrum.points.at(-1)?.period ?? 1;
+                    const maxS = Math.max(...spectrum.points.map((point) => point.ordinate), 1e-12);
+                    return spectrum.points.map((point) => `${12 + (point.period - minT) / (maxT - minT) * 296},${88 - point.ordinate / maxS * 76}`).join(" ");
+                  })()} />
+                  <text x="12" y="106" fontSize="9">T (s)</text><text x="15" y="13" fontSize="9">Sa ({spectrum.ordinateUnit})</text>
+                </svg>
+              </fieldset>
+            </>}
+          </div>
+        ) : page === "patterns" ? (
           <div className="load-definition-fields">
             <div className="definition-picker">
               <label>

@@ -814,11 +814,11 @@ test("lança painéis espaciais, salva, reabre e verifica a parede sob a laje em
     .poll(() =>
       page.evaluate(
         () =>
-          JSON.parse(localStorage.getItem("kstruct.draft.v35") ?? "{}")
+          JSON.parse(localStorage.getItem("kstruct.draft.v36") ?? "{}")
             .schemaVersion,
       ),
     )
-    .toBe(35);
+    .toBe(36);
   expect(
     await page.evaluate(
       () =>

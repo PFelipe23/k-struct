@@ -192,6 +192,7 @@ const initialPlanes = (levelId = ""): Record<PlanePanel, PlaneChoice> => ({
 const initial = () => {
   try {
     const cached =
+      localStorage.getItem("kstruct.draft.v36") ??
       localStorage.getItem("kstruct.draft.v35") ??
       localStorage.getItem("kstruct.draft.v34") ??
       localStorage.getItem("kstruct.draft.v33") ??
@@ -615,7 +616,7 @@ export default function App() {
     dirty = serialized !== saved;
   useEffect(() => {
     try {
-      localStorage.setItem("kstruct.draft.v35", serialized);
+      localStorage.setItem("kstruct.draft.v36", serialized);
     } catch {
       setMessage(
         "Não foi possível guardar o rascunho automático. Salve o projeto em arquivo.",
@@ -2864,6 +2865,7 @@ Equilíbrio global verificado. ${outcome.result.panels ? "Consulte os deslocamen
               project.analysisCases = definitions.analysisCases;
               project.resultCombinations = definitions.resultCombinations;
               project.resultEnvelopes = definitions.resultEnvelopes;
+              project.responseSpectra = definitions.responseSpectra;
               if (definitions.combinationProfile)
                 project.combinationProfile = definitions.combinationProfile;
             });
